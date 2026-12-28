@@ -1,0 +1,419 @@
+JEWELLERY COUNTER THEFT DETECTION  -  Idea, design and build prompt
+=================================================================
+Working name: NetraIQ JewelGuard
+Version 0.1  -  28 Dec 2026  -  Status: idea / pre-pilot
+
+Contents
+  PART A  The idea (for the team and the client)
+    1. The problem
+    2. The rules (when to alarm, when not)
+    3. Core idea: account for every piece, don't "detect theft"
+    4. How the system works (pipeline)
+    5. Cameras and hardware
+    6. Models: what exists, what we train
+    7. Public datasets and models we can start from
+    8. Accuracy: what to expect and how we measure it
+    9. Alerts, clips and evidence
+   10. What we reuse from NetraIQ WorkPass
+   11. Plan and milestones
+   12. Risks, legal and licences
+   13. Questions for the client
+  PART B  Build prompt (paste into Claude Code to build the system)
+
+
+=================================================================
+PART A  -  THE IDEA
+=================================================================
+
+1. THE PROBLEM
+--------------
+A jewellery shop client. Staff stand behind the counters; customers sit
+or stand in front and are handed pieces (rings, chains, bangles,
+earrings) on trays to try.
+
+The client wants:
+  - Customers can take pieces in their hands to try them. Normal.
+  - If a customer tries to STEAL a piece (hide it, pocket it, swap it,
+    leave with it), the system records a short VIDEO CLIP and PHOTOS
+    of that moment and alerts the owner / manager.
+  - The person must be identifiable from the evidence (face photo).
+  - The current camera is mounted behind the staff, facing the customers.
+
+
+2. THE RULES (when to alarm, when not)
+--------------------------------------
+  Situation                                                 Alarm?
+  --------------------------------------------------------  ---------------
+  Customer holds / tries a piece and puts it back            No
+  Piece is billed and put in a bag at the billing counter    No
+  A STAFF member takes a piece, moves it, puts it in a case  No
+  Piece leaves with a CUSTOMER without a bill                YES: clip+photos
+  Tray goes back with FEWER pieces than it went out with     YES: clip+photos
+  Customer's hand holding a piece goes to pocket, bag,       WARNING: clip to
+    sleeve, mouth, or under the counter                        manager to check
+
+  Only customers can trigger an alarm. Staff never do.
+
+
+3. CORE IDEA: ACCOUNT FOR EVERY PIECE, DON'T "DETECT THEFT"
+-----------------------------------------------------------
+Recognising the instant of stealing from video is very hard: it is
+quick, hands are hidden by bodies, and it is rare. Models trained only
+to "spot shoplifting" give many false alarms in a real shop.
+
+So the system works like an accountant (a chain of custody):
+  a) A tray leaves the display: count the pieces on it (from above).
+  b) While it is on the counter: track which hands (staff or customer)
+     hold pieces.
+  c) Every piece must END in an allowed state: back on the tray, in the
+     case, or billed and bagged.
+  d) A piece that ends anywhere else, or a tray that comes back short,
+     is an ALARM. A hiding gesture is supporting evidence (a WARNING).
+
+Strong evidence (tray short, piece left with customer, no bill) =
+alarm. Weak evidence (a gesture) = a clip for a human to check. The
+system never accuses anybody by itself; the manager decides.
+
+
+4. HOW THE SYSTEM WORKS (PIPELINE)
+----------------------------------
+  Cameras (NVR, RTSP)
+     |
+     |-- Customer-face camera (existing, behind staff, facing customers)
+     |-- Overhead camera above each counter (new, top-down)
+     v
+  [1] Person detection + tracking        who is where (track IDs)
+  [2] Staff / customer decision          zone + staff face + uniform
+  [3] Hands                              wrist points + hand boxes
+  [4] Jewellery + tray detection         pieces, trays, (bags, bill)
+  [5] Tray count                         pieces out vs pieces back
+  [6] Piece-in-hand tracking             which hand holds which piece
+  [7] Concealment classifier (video)     suspicious-gesture score
+  [8] Billing link                       bill events from shop software
+  [9] Rules engine                       allowed end states -> ALARM /
+                                         WARNING / nothing
+ [10] Evidence                           rolling video buffer -> clip,
+                                         best face photo, timeline
+ [11] App                                live view, alerts, review page,
+                                         staff enrolment, counters setup
+
+Staff vs customer (step 2), in order of strength:
+  1. Zone: behind the counter = staff side, in front = customer side
+     (drawn per counter, like our counting lines).
+  2. Face recognition against enrolled staff (already in NetraIQ).
+  3. Uniform colour / badge classifier trained on the shop's staff.
+  A person is "customer" unless the zone or face says staff.
+
+Billing (step 8): the most reliable way to know a piece was sold is
+the shop's billing software (POS). Get a bill-created event (time,
+counter, item count) by export, database read, or a printer tap.
+Vision "bag detection" is only a backup.
+
+
+5. CAMERAS AND HARDWARE
+-----------------------
+The camera matters more than the model.
+  - A ring is about 2 cm. From a 1080p camera 3-4 m away it is only
+    5-10 pixels: no model can see it reliably.
+  - The existing camera behind the staff sees customers' faces (good
+    for evidence) but staff bodies block the counter top and hands.
+  - ADD one camera DIRECTLY ABOVE each counter, looking down, about
+    1-1.5 m above the counter top, 4 MP or better, 15+ fps, good light.
+    Then each piece is 30+ pixels and every hand is visible.
+  - Keep the existing camera for the face. Overhead = WHAT happened,
+    front = WHO did it.
+  - Computer: an office PC with an Intel GPU (OpenVINO) handles about
+    2-4 counters; more counters need a stronger PC or an NVIDIA GPU.
+  - Optional extras for the hardest case (swapping a real piece for a
+    fake): RFID tags on pieces with a reader at the door, or weighing
+    trays. Cameras alone are weak at detecting swaps.
+
+
+6. MODELS: WHAT EXISTS, WHAT WE TRAIN
+-------------------------------------
+  Need                  Model                              Ready-made?
+  --------------------  ---------------------------------  ---------------
+  People + tracking     YOLO11 / RT-DETR + ByteTrack       Yes (COCO)
+  Body points / wrists  YOLO11-pose                        Yes
+  Hands                 MediaPipe Hands                    Yes (free)
+  Staff faces           YuNet + SFace / AuraFace           Yes (in NetraIQ)
+  Jewellery, trays      YOLO / RT-DETR detector            NO: train on
+                                                           shop's footage
+  Zero-shot start       YOLO-World, Grounding DINO, OWLv2  Yes, but weak on
+                        (find "ring" from a text prompt)   small shiny items
+  Concealment gesture   VideoMAE / X3D / MoViNet,          Partly: fine-tune
+                        or pose-based (PoseLift-style)     on shop's footage
+  Uniform               small image classifier             Train (minutes)
+
+
+7. PUBLIC DATASETS AND MODELS WE CAN START FROM
+-----------------------------------------------
+(Check every licence before commercial use. Many allow research only.)
+
+Theft / shoplifting video
+  - Kaggle: "Shoplifting dataset 2.0 (4 labels)" by Mohamed Hisham,
+    342 videos, normal vs shoplifting
+  - Kaggle: "Suspicious Activity Detection" (Suspicious / Normal)
+  - PoseLift: real store shoplifting as body skeletons (privacy-safe),
+    arXiv 2501.06591. Fits our pose model directly.
+  - UCF-Crime: CCTV with Shoplifting and Stealing classes (research only)
+  - Muneer et al. 2023: 900 videos (ask the authors; no files online)
+
+Ready-trained models (Hugging Face)
+  - OPear/videomae-large-finetuned-UCF-Crime: 14 classes incl.
+    Shoplifting, Stealing; 92.96% on its own validation split
+    (self-reported, gated download). Use as starting weights only.
+  - TanAlexanderlz/RALL_RGBCROP_5e6-poly_test_eval: Normal vs
+    Shoplifting (no accuracy published)
+
+Jewellery images (Roboflow Universe; mostly close-up product photos)
+  - evin-bu0tz/jewel-detection: coin, ring, bangle, chain, earring
+  - jewelry-detector/jewelry-s87n0: 37 detailed classes
+  - valuable-object-detection/jewelry: bracelet, necklace, ring (~470)
+  - work-ypnn9/ai-tool-pool-jewelry-vision: 5 classes
+
+No public dataset matches our rules (tray -> customer, billed, staff vs
+customer). That logic is our own code. Accuracy comes from the shop's
+own labelled footage.
+
+
+8. ACCURACY: WHAT TO EXPECT AND HOW WE MEASURE IT
+-------------------------------------------------
+Terms
+  - Recall: of all real thefts, how many we catch.
+  - Precision: of all alarms, how many are real.
+  - False alarms per day: what the staff actually feel.
+
+The rare-event problem
+  A shop has thousands of handlings a day and maybe one theft a month.
+  A check that is "99% right" per handling still gives dozens of false
+  alarms a day, and staff then ignore every alarm. So:
+    - ALARM only on strong evidence (tray short, piece left with a
+      customer without a bill).
+    - Gestures only flag clips for review.
+    - Tune until false alarms are a few per WEEK.
+
+Rough targets for the pilot (estimates; real numbers come from the
+pilot with staged thefts):
+  - Tray short at return, with overhead camera ........ 90%+ caught
+  - Piece leaves with customer, no bill ................ 80-90% caught
+  - Hiding gesture seen directly ....................... 60-80% caught,
+                                                         reviewed by a
+                                                         human
+  - Swap with a fake ................................... low without
+                                                         RFID / weight
+
+How we test
+  - Record 1-2 weeks of normal business (overhead + front cameras).
+  - Stage 50+ thefts with the shop's staff: palming, pocketing, sleeve,
+    swap, distraction, two-person team, leaving quickly.
+  - Report recall, precision and false alarms per day per counter.
+
+
+9. ALERTS, CLIPS AND EVIDENCE
+-----------------------------
+  - Each camera keeps the last 30 s of video in memory (ring buffer).
+  - On ALARM or WARNING: save 20 s before + 10 s after as an MP4 from
+    BOTH cameras (overhead and face), plus the best face photo of the
+    customer and a short timeline ("tray out 8 pieces 14:02:10, piece
+    in customer hand 14:03:55, tray back 7 pieces 14:05:01").
+  - Alert on the owner's PC app at once (sound + popup); optional
+    phone notification (WhatsApp / Telegram) only if the client wants
+    internet use.
+  - Review page: list of alarms and warnings with clips; manager marks
+    each "real" or "false" (this also becomes training data).
+  - Clips kept for a set number of days (e.g. 30), then deleted,
+    unless the manager keeps one as evidence.
+  - The NVR keeps its own full recording as a backup.
+
+
+10. WHAT WE REUSE FROM NETRAIQ WORKPASS
+--------------------------------------
+Already built (desktop/engine and desktop/src in the netraiqv3 repo):
+  - NVR / RTSP connection (Dahua, Hikvision), sub/main stream, TCP
+  - Person detection + ByteTrack tracking, YOLO pose
+  - Staff face enrolment and recognition (YuNet + SFace / AuraFace)
+  - Zones and lines drawn on the picture (counting lines)
+  - Sharp NVR snapshots for face photos
+  - OpenVINO on Intel graphics
+  - Electron app, SQLite, installer, updates, PIN, backup
+New for JewelGuard:
+  - Overhead camera per counter, counter / zone setup
+  - Jewellery + tray detector (trained), tray counting
+  - Hand tracking + piece-in-hand logic
+  - Concealment classifier
+  - Rules engine with end states
+  - Rolling video buffer + clip export
+  - Billing software link
+  - Alarm / review pages
+
+
+11. PLAN AND MILESTONES
+-----------------------
+Phase 0  Site survey (1 week)
+  - Photos from every camera, counter count, lighting, billing software
+  - Install one overhead camera on one counter
+Phase 1  Pilot on one counter (2-3 weeks)
+  - Staff / customer zones + faces
+  - Zero-shot jewellery + tray detection to start
+  - Tray-out / tray-in counting
+  - Rolling buffer + clips + review page
+  - Record footage for training
+Phase 2  Training (2-4 weeks)
+  - Label a few thousand frames (trays, pieces, hands, bags)
+  - Train the detector (Kaggle free GPU), uniform classifier
+  - Fine-tune concealment model (pose-based and/or VideoMAE)
+  - Billing link
+Phase 3  Tuning and rollout (2 weeks)
+  - Staged thefts, measure, adjust thresholds
+  - All counters, owner training, handover
+
+
+12. RISKS, LEGAL AND LICENCES
+-----------------------------
+  - Privacy (India, DPDP Act 2023): put up "CCTV and AI monitoring in
+    use" signs; staff consent for face enrolment; keep customer clips
+    only for a limited time; no customer face database by default.
+  - Never accuse automatically. The system gives evidence; a human
+    decides.
+  - Licences: Ultralytics YOLO is AGPL-3.0 (a paid product needs an
+    Ultralytics licence, or use Apache-2.0 RT-DETR / RTMDet). UCF-Crime
+    and many Kaggle / Roboflow sets are research-only. VideoMAE
+    checkpoints: check each model card.
+  - Lighting and reflections on gold / diamonds confuse detectors:
+    even, diffuse light over counters helps a lot.
+  - Busy hours: several customers per counter, overlapping hands.
+  - Swaps with fakes: need RFID or weight to catch reliably.
+
+
+13. QUESTIONS FOR THE CLIENT
+----------------------------
+  1. A screenshot from each current camera.
+  2. How many counters, and how many staff per counter?
+  3. Which billing software? Can it export bills (time, counter, items)?
+  4. Will they add one overhead camera per counter?
+  5. How are pieces shown: trays (how many pieces each), stands, boxes?
+  6. Do staff wear a uniform?
+  7. Who should get alerts, and on which device (PC, phone)?
+  8. Past theft incidents: any footage we can use for testing?
+
+
+=================================================================
+PART B  -  BUILD PROMPT
+(Copy everything between the lines into Claude Code.)
+=================================================================
+-----------------------------------------------------------------
+You are building "NetraIQ JewelGuard": an offline Windows system that
+watches jewellery shop counters through CCTV and records evidence
+(video clip + photos) when a CUSTOMER steals or tries to steal a piece.
+Read PART A of this file first; it is the design. Ask me before you
+change any rule in section 2.
+
+GOAL AND RULES
+- Customers may hold and try pieces: no alarm.
+- Piece billed and bagged at the billing counter: no alarm.
+- Staff member takes / moves / puts a piece in the case: no alarm.
+- ALARM (save clip + photos, alert the manager): a piece leaves with a
+  customer without a bill, or a tray returns with fewer pieces than it
+  left with.
+- WARNING (clip for review only): a customer's hand holding a piece
+  goes to a pocket, bag, sleeve, mouth or under the counter.
+- Never accuse automatically; the manager reviews every event.
+
+STARTING CODE
+- Base it on NetraIQ WorkPass: repository folder netraiqv3-clean
+  (github.com/ridham44/netraiqv3), branch workpass-pi.
+  - desktop/engine/: Python AI engine per camera (cabin_monitor.py,
+    faces.py, alerts.py, tracker.yaml, cabin.yaml)
+  - desktop/src/: Electron + React app, SQLite (better-sqlite3),
+    NVR / camera setup, staff enrolment, lines drawn on the picture.
+  - NOTE: recent WorkPass features exist only as patches in
+    desktop/installed-pc-build/tools/patch_asar.py, not in desktop/src.
+    Build JewelGuard in source (TypeScript / Python), not as patches.
+- Work in a new folder jewelguard/ (or a new branch) and reuse engine
+  modules by import or copy. Keep WorkPass working.
+- SECURITY: do NOT check out, merge or run npm on any branch of the old
+  netraiq-v2 repository (hyphenlabsdev-afk/netraiq-v2); several of its
+  branches contain malware in web/postcss.config.mjs. Run
+  C:/Users/Ridham/git-safety/repo-safe-scan.sh before npm installs.
+
+ARCHITECTURE TO BUILD
+1. Counters: in the app, set up each counter with two cameras (overhead
+   = required, face camera = optional) and draw on the overhead
+   picture: staff-side zone, customer-side zone, tray area, and the
+   billing counter (separate camera or zone).
+2. Engine per counter (Python process, like cabin_monitor.py):
+   a. Person detection + ByteTrack on both cameras; YOLO pose wrists;
+      MediaPipe Hands on the overhead camera.
+   b. Staff / customer: zone first, then staff face recognition
+      (faces.py), then optional uniform classifier. Default: customer.
+   c. Jewellery + tray detector: start with a zero-shot detector
+      (YOLO-World or OWLv2) behind one interface, so a trained model
+      (YOLO / RT-DETR on our labelled data) can replace it by config.
+   d. Tray counting: count pieces when a tray enters the counter and
+      when it leaves; keep a per-tray record.
+   e. Piece-in-hand: associate pieces with the nearest hand and track
+      the holder (staff or customer) over time.
+   f. Concealment score: a pose-based classifier over a sliding window
+      of keypoints (start with rules: wrist with piece moving to hip /
+      pocket / chest / mouth region and the piece disappearing), with a
+      slot for a fine-tuned video model (VideoMAE / MoViNet) later.
+   g. Rules engine: a state machine per tray and per piece with allowed
+      end states (returned, cased-by-staff, billed); emit ALARM,
+      WARNING or nothing, with the evidence timeline.
+   h. Rolling video buffer per camera (last 30 s, encoded frames, low
+      memory); on an event write MP4 20 s before + 10 s after from both
+      cameras, plus the best face photo (sharp NVR snapshot, as
+      photo_step does in cabin_monitor.py).
+3. Billing link: an adapter interface with (a) manual "Bill done"
+   button per counter, (b) CSV / folder watcher for exported bills,
+   (c) later: the client's software. A bill near the time and counter
+   of a piece marks it "billed".
+4. App pages: Live (counters with overlays), Alarms and Warnings
+   (clip player, face photo, timeline, mark real / false), Counters
+   setup, Staff (reuse), Settings (thresholds, retention days, alert
+   sound), Health.
+5. Data: SQLite tables for counters, trays, pieces, events, clips,
+   reviews; clips in a data folder; delete clips older than the
+   retention setting unless kept.
+6. Training tools (tools/): export frames for labelling (CVAT or
+   Label Studio format), train / evaluate the detector and the
+   concealment model (Kaggle GPU notebook), and an evaluation script
+   that replays recorded videos through the engine and reports
+   recall, precision and false alarms per hour per counter.
+
+CONSTRAINTS
+- Fully offline. No cloud calls. Optional phone alerts only behind a
+  setting that is off by default.
+- CPU + Intel GPU (OpenVINO) first; must run 2 counters on an office PC
+  with 8-16 GB RAM. Measure memory and fps; log a PERF line each minute.
+- Licences: prefer Apache-2.0 / MIT models (RT-DETR, RTMDet, MediaPipe,
+  OWLv2). If you use Ultralytics YOLO, flag it (AGPL-3.0). List every
+  model and dataset with its licence in LICENSES-MODELS.md.
+- Privacy: no customer face database by default; signage text in the
+  docs; clips auto-deleted after the retention period.
+- Never print or commit passwords. Camera passwords encrypted
+  (safeStorage), as in WorkPass.
+
+MILESTONES (deliver and demo each)
+M1 Counter setup + overhead live view + zones + staff/customer labels.
+M2 Zero-shot piece and tray detection + tray counting + rolling buffer
+   + manual "save clip" button.
+M3 Rules engine (tray short, piece with customer, no bill) + alarms
+   page with clips and face photo.
+M4 Concealment warnings (pose rules) + billing adapter (manual + CSV).
+M5 Training pipeline + evaluation script on recorded and staged videos;
+   swap in the trained detector; tuning report.
+
+DEFINITION OF DONE
+- Replaying a staged-theft video set: tray-short alarms recall >= 90%,
+  false alarms <= 3 per counter per day on normal-business recordings.
+- Every alarm has a playable clip from both cameras, a face photo and a
+  timeline; staff actions never raise alarms in the test set.
+- Installer builds from source in one command; README for the client
+  (install, add cameras, draw zones, enrol staff, review alarms).
+
+Start with M1. First read the WorkPass engine and app code listed
+above, then propose the folder structure and the data model, and wait
+for my OK before writing large amounts of code.
+-----------------------------------------------------------------
