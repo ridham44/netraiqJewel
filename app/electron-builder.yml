@@ -1,0 +1,41 @@
+# Installer: NetraIQ-JewelGuard-Setup-<version>.exe (NSIS), Windows 10/11 64-bit. Run scripts/prepare-engine.ps1 first.
+appId: in.hyphenlabs.netraiq.jewelguard
+productName: NetraIQ JewelGuard
+copyright: Hyphen Labs
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+  - "!**/*.map"
+# better-sqlite3 ships an N-API prebuild that loads in Electron as-is; no native rebuild needed
+npmRebuild: false
+asarUnpack:
+  - "**/node_modules/better-sqlite3/**"
+extraResources:
+  - from: build/icon.png
+    to: icon.png
+  - from: ../engine
+    to: engine
+    filter: ["*.py", "*.yaml", "jg/*.py", "models/**/*", "!.venv/**", "!tests/**", "!_dev_counter/**"]
+  - from: ../LICENSES-MODELS.md
+    to: LICENSES-MODELS.md
+  - from: python
+    to: python
+    filter: ["**/*", "!**/__pycache__/**"]
+win:
+  target: [{ target: nsis, arch: [x64] }]
+  icon: build/icon.png
+  artifactName: NetraIQ-JewelGuard-Setup-${version}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: always
+  createStartMenuShortcut: true
+  shortcutName: NetraIQ JewelGuard
+  # data lives in %APPDATA%\NetraIQ JewelGuard; the uninstaller asks before deleting it (build/installer.nsh)
+  deleteAppDataOnUninstall: false
+  include: build/installer.nsh
+  license: build/license.txt

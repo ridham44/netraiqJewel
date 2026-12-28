@@ -1,0 +1,15 @@
+# JewelGuard engine (Windows PC, Intel graphics via OpenVINO; no NVIDIA card needed).
+# Install CPU PyTorch first:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cpu
+numpy<2.3
+opencv-python-headless>=4.9
+ultralytics>=8.3          # AGPL-3.0: see LICENSES-MODELS.md
+lap>=0.5
+openvino>=2024.4
+mediapipe>=0.10.14        # hands (M2)
+flask>=3.0
+pyyaml>=6.0
+psutil>=5.9
+requests>=2.31
+# development / tests only
+pytest>=8

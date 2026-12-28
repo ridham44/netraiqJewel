@@ -1,0 +1,29 @@
+# secrets: never commit
+kaggle.json
+access_token
+*.secret
+.env*
+
+# build output and dependencies
+node_modules/
+app/dist/
+app/release/
+app/python/
+engine/models/
+__pycache__/
+*.pyc
+.venv/
+
+# data, footage and training runs (large, private)
+data/
+datasets/
+runs/
+*.mp4
+*.log
+
+# development counter folder (engine/tools/make_demo.py)
+engine/_dev_counter/
+engine/_openvino_cache/
+
+# Intel graphics compiler diagnostics written while OpenVINO compiles the model
+kernel.errors.txt
