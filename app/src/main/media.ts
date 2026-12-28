@@ -1,7 +1,7 @@
 // Pictures for the window (<img> tags): 127.0.0.1 only, a random free port, and a per-launch token (?k=) on every request.
 // Adapted from NetraIQ WorkPass desktop/src/main/media.ts.
-//   /ai/<counter>/<overhead|face>/video       live view with zones + people (MJPEG from the counter's engine)
-//   /ai/<counter>/<overhead|face>/frame.jpg   plain picture (zone drawing);  view.jpg  one picture with drawings
+//   /ai/<camera>/video        live view with zones + people (MJPEG from the site engine)
+//   /ai/<camera>/frame.jpg    plain picture (zone drawing, floor points);  view.jpg  one picture with drawings
 //   /live/<cam>          live video of a camera without AI (MJPEG via engine/grab.py)
 //   /snap/<cam>.jpg      latest still picture
 //   /staff/<file>        staff photo;  /events/<YYYYMMDD>/<file>  evidence photo / clip of a notification
@@ -89,11 +89,12 @@ export function startMedia(): Promise<number> {
     const u = new URL(req.url ?? "/", "http://127.0.0.1");
     if (u.searchParams.get("k") !== MEDIA_TOKEN || req.method !== "GET") { res.writeHead(403).end(); return; }
     const p = u.pathname.split("/").filter(Boolean).map(decodeURIComponent);
-    if (p[0] === "ai" && ID.test(p[1] ?? "") && (p[2] === "overhead" || p[2] === "face")) {
-      const port = engines.portOf(p[1]);
+    if (p[0] === "ai" && ID.test(p[1] ?? "")) {               // /ai/<camera id>/video | frame.jpg | view.jpg (site engine)
+      const port = engines.port;
       if (!port) { res.writeHead(404).end(); return; }
-      if (p[3] === "video") return proxy(res, req, port, `/video?cam=${p[2]}`);
-      if (p[3] === "frame.jpg" || p[3] === "view.jpg") return proxy(res, req, port, `/${p[3]}?cam=${p[2]}`);
+      const cam = encodeURIComponent(p[1]);
+      if (p[2] === "video") return proxy(res, req, port, `/video?cam=${cam}`);
+      if (p[2] === "frame.jpg" || p[2] === "view.jpg") return proxy(res, req, port, `/${p[2]}?cam=${cam}`);
     }
     if (p[0] === "live" && ID.test(p[1] ?? "")) return live(res, req, p[1]);
     if (p[0] === "snap" && /^[\w-]{1,64}\.jpg$/.test(p[1] ?? "")) {

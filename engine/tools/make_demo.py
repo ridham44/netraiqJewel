@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""Makes a demo counter folder that plays recorded videos instead of cameras (development and tests, no camera needed).
+"""Makes a demo site folder that plays recorded videos instead of cameras (development, load tests; no camera needed).
 
-    engine/.venv/Scripts/python engine/tools/make_demo.py [--overhead VIDEO] [--face VIDEO] [--home DIR]
-    engine/.venv/Scripts/python engine/jewelguard.py --home engine/_dev_counter            (then open http://127.0.0.1:8101/video)
+    engine/.venv/Scripts/python engine/tools/make_demo.py [--cameras 6] [--home DIR]
+    engine/.venv/Scripts/python engine/jewelguard.py --home engine/_dev_site        (live view: /video?cam=<id>)
 
-Default videos: the Kaggle "Shoplifting Video Dataset" (kipshidze, CC BY 4.0) in datasets/, which is a side view of a
-table, not an overhead view: fine for people, tracking and zones; not for jewellery (M2 needs real overhead footage).
-Zones: the table side on the right = staff side, the open floor on the left = customer side (only for the demo).
+Videos: the Kaggle "Shoplifting Video Dataset" (kipshidze, CC BY 4.0) in datasets/: side views of a table, NOT
+overhead counter footage, and each camera plays a different scene (so cross-camera matching has nothing to join).
+Good for: load (how many cameras this PC can analyse at once), tracking, zones, roles. The demo shop: counters 1 and 2,
+each with an overhead and a face camera, plus corner / middle (wide) cameras.
 """
 import argparse
 from pathlib import Path
@@ -15,28 +16,35 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 DATA = ROOT / "datasets" / "kaggle-shoplifting-kipshidze"
+PLAN = [  # id, name, role, video, counter whose zones it carries
+    ("cam-c1-over", "Counter 1 overhead", "overhead", "shoplifting/shoplifting-15.mp4", "ctr-1"),
+    ("cam-c1-face", "Counter 1 face", "face", "normal/normal-20.mp4", "ctr-1"),
+    ("cam-c2-over", "Counter 2 overhead", "overhead", "shoplifting/shoplifting-26.mp4", "ctr-2"),
+    ("cam-c2-face", "Counter 2 face", "face", "normal/normal-31.mp4", "ctr-2"),
+    ("cam-corner-1", "Corner 1", "wide", "shoplifting/shoplifting-37.mp4", None),
+    ("cam-middle", "Middle", "wide", "normal/normal-42.mp4", None),
+    ("cam-corner-2", "Corner 2", "wide", "shoplifting/shoplifting-48.mp4", None),
+    ("cam-door", "Door", "wide", "normal/normal-53.mp4", None),
+]
+ZONES = {"staff": [[0.55, 0.35], [1.0, 0.35], [1.0, 1.0], [0.75, 1.0]],
+         "customer": [[0.0, 0.35], [0.55, 0.35], [0.75, 1.0], [0.0, 1.0]]}
 
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--overhead", default=str(DATA / "shoplifting" / "shoplifting-15.mp4"))
-    ap.add_argument("--face", default="")
-    ap.add_argument("--home", default=str(ROOT / "engine" / "_dev_counter"))
-    ap.add_argument("--no-loop", action="store_true", help="stop the camera at the end of the video (tests)")
+    ap.add_argument("--cameras", type=int, default=6, help=f"how many cameras (1-{len(PLAN)})")
+    ap.add_argument("--home", default=str(ROOT / "engine" / "_dev_site"))
     a = ap.parse_args()
     home = Path(a.home)
     home.mkdir(parents=True, exist_ok=True)
-    cam = lambda p: {"source": "file", "path": str(Path(p).resolve()), "loop": not a.no_loop, "width": 960, "height": 540}  # noqa: E731
-    cfg = {
-        "counter": {"id": "demo", "name": "Demo counter (recorded video)"},
-        "cameras": {"overhead": cam(a.overhead), "face": cam(a.face) if a.face else None},
-        "zones": {"overhead": {
-            "staff": [[0.55, 0.35], [1.0, 0.35], [1.0, 1.0], [0.75, 1.0]],
-            "customer": [[0.0, 0.35], [0.55, 0.35], [0.75, 1.0], [0.0, 1.0]],
-        }, "face": {}},
-    }
-    (home / "counter.yaml").write_text("# Demo counter (engine/tools/make_demo.py)\n" + yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
-    print(f"demo counter written: {home / 'counter.yaml'}")
+    cams = {}
+    for cid, name, role, video, counter in PLAN[:max(1, min(len(PLAN), a.cameras))]:
+        cams[cid] = {"name": name, "role": role, "source": "file", "path": str((DATA / video).resolve()), "loop": True,
+                     "width": 960, "height": 540, "zones": {counter: ZONES} if counter and role == "overhead" else {}}
+    cfg = {"site": {"name": "Demo shop (recorded videos)"}, "cameras": cams,
+           "counters": {"ctr-1": {"name": "Counter 1"}, "ctr-2": {"name": "Counter 2"}}}
+    (home / "site.yaml").write_text("# Demo site (engine/tools/make_demo.py)\n" + yaml.safe_dump(cfg, sort_keys=False), encoding="utf-8")
+    print(f"demo site with {len(cams)} cameras: {home / 'site.yaml'}")
 
 
 if __name__ == "__main__":

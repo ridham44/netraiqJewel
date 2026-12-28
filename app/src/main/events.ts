@@ -3,7 +3,7 @@
 // Where they come from
 //   * the counter engines (M2+): each writes slots/<counter>/events/<id>.json plus its pictures and clips next to it:
 //       { id, level: alarm|warning|manual, rule, ts, at, title, detail, timeline: [{ts, text}], tray_id, piece_id,
-//         person_track, face_photo: "<file>.jpg", frame_photo: "<file>.jpg",
+//         person_track, face_photo: "<file>.jpg", frame_photo: "<file>.jpg", marks: [{kind: hands|person|piece, box}],
 //         clips: [{ role: overhead|face, file: "<file>.mp4", start_ts, seconds }] }
 //     importEngineEvents() copies the files to events/<YYYYMMDD>/ and adds the rows (once; the engine's copy is removed).
 //   * the app itself: system notices (a camera stopped sending pictures, a counter's AI stopped and was restarted).
@@ -58,6 +58,12 @@ export function resolveNotice(id: string, note: string) {
 }
 
 // ------------------------------------------------------------------ events written by the engines (M2+)
+/** Red marks from an engine event file: {kind: hands | person | piece, box: [x1, y1, x2, y2] fractions}, checked. */
+export function cleanMarks(v: unknown): { kind: string; box: number[] }[] {
+  if (!Array.isArray(v)) return [];
+  return v.slice(0, 20).filter((m) => m && ["hands", "person", "piece"].includes(m.kind) && Array.isArray(m.box) && m.box.length === 4
+    && m.box.every((x: unknown) => typeof x === "number" && x >= 0 && x <= 1)).map((m) => ({ kind: m.kind, box: m.box.map((x: number) => Math.round(x * 1e4) / 1e4) }));
+}
 const SAFE = /^[\w.-]{1,120}$/;
 export function importEngineEvents() {
   if (!fs.existsSync(SLOTS)) return;
@@ -85,11 +91,11 @@ export function importEngineEvents() {
         };
         const level: Level = ["alarm", "warning", "manual"].includes(e.level) ? e.level : "warning";
         db.transaction(() => {
-          db.prepare(`insert into events (id, counter_id, level, rule, ts, at, tray_id, piece_id, person_track, title, detail, timeline, face_photo, frame_photo)
-            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, counter, level, String(e.rule ?? level), Number(e.ts) || Date.now() / 1000,
+          db.prepare(`insert into events (id, counter_id, level, rule, ts, at, tray_id, piece_id, person_track, title, detail, timeline, face_photo, frame_photo, marks)
+            values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(id, counter, level, String(e.rule ?? level), Number(e.ts) || Date.now() / 1000,
             String(e.at ?? localAt()), e.tray_id ?? null, e.piece_id ?? null, Number.isInteger(e.person_track) ? e.person_track : null,
             String(e.title ?? categoryOf(String(e.rule))?.title ?? "Notification").slice(0, 200), e.detail ? String(e.detail).slice(0, 2000) : null,
-            JSON.stringify(Array.isArray(e.timeline) ? e.timeline.slice(0, 100) : []), take(e.face_photo), take(e.frame_photo));
+            JSON.stringify(Array.isArray(e.timeline) ? e.timeline.slice(0, 100) : []), take(e.face_photo), take(e.frame_photo), JSON.stringify(cleanMarks(e.marks)));
           for (const c of Array.isArray(e.clips) ? e.clips : []) {
             const rel = take(c.file);
             if (!rel) continue;
@@ -122,7 +128,7 @@ export function listNotifications(q: ListQuery) {
   return rows.map((r) => ({
     id: r.id, level: r.level, category: r.rule, category_title: categoryOf(r.rule)?.title ?? r.rule, counter_id: r.counter_id,
     counter_name: r.counter_name ?? null, ts: r.ts, at: r.at, title: r.title, detail: r.detail, timeline: JSON.parse(r.timeline || "[]"),
-    face_photo: r.face_photo, frame_photo: r.frame_photo, person_track: r.person_track, status: r.status, seen_at: r.seen_at,
+    face_photo: r.face_photo, frame_photo: r.frame_photo, marks: JSON.parse(r.marks || "[]"), person_track: r.person_track, status: r.status, seen_at: r.seen_at,
     resolved_at: r.resolved_at, review: r.verdict ? { verdict: r.verdict, note: r.review_note, at: r.reviewed_at } : null,
     clips: (clips.all(r.id) as any[]).map((c) => ({ role: c.camera_role, file: c.file, seconds: c.seconds, keep: !!c.keep })),
   }));

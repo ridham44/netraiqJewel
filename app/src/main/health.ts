@@ -1,7 +1,7 @@
 // Device health for Setup: CPU use, memory, temperature (when Windows reports it), AI processes.
 import { execFile } from "node:child_process";
 import * as os from "node:os";
-import { counters } from "./counters";
+
 import { engines } from "./engine";
 
 let last = os.cpus().map((c) => c.times), cpuPct = 0;
@@ -32,15 +32,14 @@ function readTemp() {
 
 export function health() {
   readTemp();
-  // one line per running counter: the overhead camera's analysed pictures / s and any camera error
-  const ai = counters().filter((k) => engines.running(k.id)).map((k) => {
-    const d = engines.states.get(k.id)?.d, cs = d?.cameras ?? {};
-    const err = Object.values(cs).map((c: any) => c?.error).find(Boolean) ?? null;
-    return { id: k.id, name: k.name, fps: cs.overhead?.ai_fps ?? null, error: err, memory_mb: d?.memory_mb ?? null };
-  });
+  // one line per analysed camera (site engine): analysed / target pictures a second, camera error
+  const d = engines.lastState();
+  const ai = Object.entries(d?.cameras ?? {}).map(([id, c]: [string, any]) => ({ id, name: c.name, fps: c.ai_fps, target: c.target_fps,
+    idle: !!c.idle, error: c.error ?? null }));
+  const site = d && { memory_mb: d.memory_mb, workers: d.workers, capacity: d.capacity, people: (d.people ?? []).length };
   return {
     cpu_pct: cpuPct, cpus: os.cpus().length, cpu_model: os.cpus()[0]?.model ?? "",
     mem_total_mb: Math.round(os.totalmem() / 2 ** 20), mem_free_mb: Math.round(os.freemem() / 2 ** 20),
-    temp_c: temp.c, uptime_s: Math.round(os.uptime()), ai,
+    temp_c: temp.c, uptime_s: Math.round(os.uptime()), ai, site, ai_running: engines.running,
   };
 }

@@ -1,12 +1,13 @@
 // Development only: SAMPLE notifications (one per category) with short clips and photos cut from the test videos, so the
 // Notifications page can be seen before the detection milestones (M2/M3) produce real ones. Every title ends "(sample)".
-//   node scripts/seed-samples.cjs <data folder> <ffmpeg.exe> <videos folder>
+//   node scripts/seed-samples.cjs <data folder> <ffmpeg.exe> <videos folder> [engine python.exe]
+// With the engine's Python, the "moment" photos get real red marks from the pose model (engine/tools/mark_photo.py).
 // Run scripts/seed-demo.cjs first (the counter "ctr-demo" must exist).
 const path = require("node:path");
 const fs = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const Database = require("better-sqlite3");
-const [dataDir, ffmpeg, videos] = process.argv.slice(2);
+const [dataDir, ffmpeg, videos, python] = process.argv.slice(2);
 if (!dataDir || !ffmpeg || !videos) { console.error("usage: node scripts/seed-samples.cjs <data folder> <ffmpeg.exe> <videos folder>"); process.exit(1); }
 
 const db = new Database(path.join(dataDir, "jewelguard.db"));
@@ -24,13 +25,21 @@ const still = (src, name, t, crop) => {
   return `${day}/${name}`;
 };
 
-const ins = db.prepare(`insert or replace into events (id, counter_id, level, rule, ts, at, person_track, title, detail, timeline, face_photo, frame_photo, status, resolved_at)
-  values (@id, 'ctr-demo', @level, @rule, @ts, @at, @track, @title, @detail, @timeline, @face, @frame, @status, @resolved)`);
+/** Red marks for a photo from the pose model (the suspect's hands and box), or none without the engine's Python. */
+const marksFor = (rel) => {
+  if (!python) return [];
+  const tool = path.resolve(__dirname, "..", "..", "engine", "tools", "mark_photo.py");
+  return JSON.parse(execFileSync(python, [tool, path.join(dataDir, "events", rel)], { encoding: "utf-8" }).trim().split("\n").pop());
+};
+
+const ins = db.prepare(`insert or replace into events (id, counter_id, level, rule, ts, at, person_track, title, detail, timeline, face_photo, frame_photo, marks, status, resolved_at)
+  values (@id, 'ctr-demo', @level, @rule, @ts, @at, @track, @title, @detail, @timeline, @face, @frame, @marks, @status, @resolved)`);
 const addClip = db.prepare(`insert or replace into clips (id, event_id, counter_id, camera_role, file, start_ts, seconds, bytes) values (?, ?, 'ctr-demo', ?, ?, ?, ?, ?)`);
 const ev = (o) => {
   const ts = (now - o.minsAgo * 60_000) / 1000;
   ins.run({ id: o.id, level: o.level, rule: o.rule, ts, at: at(ts * 1000), track: o.track ?? null, title: `${o.title} (sample)`, detail: o.detail ?? null,
     timeline: JSON.stringify((o.timeline ?? []).map(([s, text]) => ({ ts: ts + s, text }))), face: o.face ?? null, frame: o.frame ?? null,
+    marks: JSON.stringify(o.frame ? marksFor(o.frame) : []),
     status: o.status ?? "new", resolved: o.resolved ?? null });
   for (const [role, file] of Object.entries(o.clips ?? {}))
     addClip.run(`${o.id}__${role}`, o.id, role, file, ts - 20, 10, fs.statSync(path.join(dataDir, "events", file)).size);
@@ -49,6 +58,7 @@ ev({ id: "sample-left", level: "alarm", rule: "left_with_customer", minsAgo: 47,
 ev({ id: "sample-conceal", level: "warning", rule: "concealment", minsAgo: 95, track: 2, status: "seen",
   title: "Hand holding a piece went to the jacket pocket", detail: "Hiding-gesture score 0.81. The piece was not seen again for 12 s. Check the clip.",
   timeline: [[-12, "Customer #2 holding an earring"], [-3, "Hand moved to the jacket pocket"], [0, "Earring not visible any more"]],
+  frame: still("shoplifting/shoplifting-37.mp4", "sample-conceal_frame.jpg", 5),
   clips: { overhead: clip("shoplifting/shoplifting-37.mp4", "sample-conceal_overhead.mp4") } });
 ev({ id: "sample-manual", level: "manual", rule: "manual", minsAgo: 140, status: "seen",
   title: "Clip saved by staff", detail: "Saved from the Live page.", clips: { overhead: clip("normal/normal-31.mp4", "sample-manual_overhead.mp4") } });

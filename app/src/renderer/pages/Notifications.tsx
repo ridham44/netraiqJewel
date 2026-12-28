@@ -18,9 +18,10 @@ import { usePrefs } from "@/lib/prefs";
 export type Level = "alarm" | "warning" | "manual" | "system";
 type Category = { key: string; level: Level; title: string; hint: string; count: number; unread: number; open: number };
 type Clip = { role: "overhead" | "face"; file: string; seconds: number; keep: boolean };
+type Mark = { kind: "hands" | "person" | "piece"; box: [number, number, number, number] };
 export type Note = { id: string; level: Level; category: string; category_title: string; counter_id: string | null; counter_name: string | null;
   ts: number; at: string; title: string; detail: string | null; timeline: { ts: number; text: string }[]; face_photo: string | null;
-  frame_photo: string | null; person_track: number | null; status: "new" | "seen" | "reviewed"; seen_at: string | null; resolved_at: string | null;
+  frame_photo: string | null; marks: Mark[]; person_track: number | null; status: "new" | "seen" | "reviewed"; seen_at: string | null; resolved_at: string | null;
   review: { verdict: "real" | "false" | "unsure"; note: string | null; at: string } | null; clips: Clip[] };
 type Data = { items: Note[]; categories: Category[]; summary: { unread: number; alarms: number; warnings: number }; counters: { id: string; name: string }[];
   from: string; to: string; first_day: string | null };
@@ -152,6 +153,7 @@ function Row({ n, active, onOpen }: { n: Note; active: boolean; onOpen: () => vo
 function Detail({ n, onClose, onChanged }: { n: Note; onClose: () => void; onChanged: () => void }) {
   const toast = useToast();
   const [verdictNote, setVerdictNote] = useState(n.review?.note ?? "");
+  const [showMarks, setShowMarks] = useState(true);
   const [busy, setBusy] = useState("");
   useEffect(() => { setVerdictNote(n.review?.note ?? ""); }, [n.id, n.review?.note]);
   useEffect(() => { const k = (e: KeyboardEvent) => e.key === "Escape" && onClose(); window.addEventListener("keydown", k); return () => window.removeEventListener("keydown", k); }, [onClose]);
@@ -200,8 +202,11 @@ function Detail({ n, onClose, onChanged }: { n: Note; onClose: () => void; onCha
               })}
               {n.face_photo && <figure className="space-y-1"><img src={evid(n.face_photo)} alt="Customer face" className="aspect-square w-full max-w-[240px] rounded-lg object-cover ring-1 ring-line" />
                 <figcaption className="text-xs text-muted">Best face photo</figcaption></figure>}
-              {n.frame_photo && <figure className="space-y-1"><img src={evid(n.frame_photo)} alt="The moment" className="w-full rounded-lg ring-1 ring-line" />
-                <figcaption className="text-xs text-muted">The moment</figcaption></figure>}
+              {n.frame_photo && <figure className="space-y-1">
+                <MarkedPhoto src={evid(n.frame_photo)} marks={showMarks ? n.marks : []} alt="The moment" />
+                <figcaption className="flex items-center gap-2 text-xs text-muted"><span className="flex-1">The moment{n.marks.length ? " · red: where to look" : ""}</span>
+                  {n.marks.length > 0 && <label className="flex items-center gap-1.5"><Switch checked={showMarks} label="Show marks" onChange={setShowMarks} />Show marks</label>}
+                </figcaption></figure>}
             </div>)}
 
           {n.timeline.length > 0 && (
@@ -250,6 +255,31 @@ function DateRange({ from, to, min, max, onChange }: { from: string; to: string;
       <label className="flex items-center gap-1.5 text-xs font-medium text-muted">To
         <input type="date" className={field} style={style} value={to} min={from} max={max} required
           onChange={(e) => e.target.value && onChange(from, e.target.value)} /></label>
+    </div>
+  );
+}
+
+/** The moment photo with red marks drawn over it (the photo itself is never changed): a ring around the suspect's
+ *  hands, a thin box around the person, a box around a piece. Marks are fractions of the photo. */
+function MarkedPhoto({ src, marks, alt }: { src: string; marks: Mark[]; alt: string }) {
+  return (
+    <div className="relative">
+      <img src={src} alt={alt} className="block w-full rounded-lg ring-1 ring-line" />
+      {marks.length > 0 && (
+        <svg viewBox="0 0 1 1" preserveAspectRatio="none" className="pointer-events-none absolute inset-0 h-full w-full" aria-label="Red marks: where to look">
+          {marks.map((m, i) => {
+            const [x1, y1, x2, y2] = m.box;
+            return m.kind === "hands"
+              ? <g key={i}>
+                  <ellipse cx={(x1 + x2) / 2} cy={(y1 + y2) / 2} rx={(x2 - x1) / 2} ry={(y2 - y1) / 2} fill="none" stroke="#000" strokeOpacity={0.35} strokeWidth={6} vectorEffect="non-scaling-stroke" />
+                  <ellipse cx={(x1 + x2) / 2} cy={(y1 + y2) / 2} rx={(x2 - x1) / 2} ry={(y2 - y1) / 2} fill="#ef2b2b" fillOpacity={0.08} stroke="#ef2b2b" strokeWidth={3.5} vectorEffect="non-scaling-stroke">
+                    <animate attributeName="stroke-opacity" values="1;0.45;1" dur="1.6s" repeatCount="indefinite" />
+                  </ellipse>
+                </g>
+              : <rect key={i} x={x1} y={y1} width={x2 - x1} height={y2 - y1} fill="none" stroke="#ef2b2b" strokeWidth={m.kind === "piece" ? 2.5 : 1.5}
+                  strokeDasharray={m.kind === "person" ? "6 4" : undefined} vectorEffect="non-scaling-stroke" />;
+          })}
+        </svg>)}
     </div>
   );
 }

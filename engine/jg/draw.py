@@ -19,19 +19,22 @@ def label(img, text, x, y, bg, fg=(0, 0, 0), scale=0.5):
     cv2.putText(img, text, (x + 3, y - 4), cv2.FONT_HERSHEY_SIMPLEX, scale, fg, 1, cv2.LINE_AA)
 
 
-def zones(img, zs: dict):
+def zones(img, per_counter: dict, counter_names: dict | None = None):
+    """per_counter: {counter: {name: [polygons]}}; labels say the zone and, with several counters, which counter."""
     h, w = img.shape[:2]
     over = img.copy()
-    for name, poly in zs.items():
+    items = [(c, n, p) for c, zs in per_counter.items() for n, polys in zs.items() for p in polys]
+    for _, name, poly in items:
         pts = np.array([[int(x * w), int(y * h)] for x, y in poly], np.int32)
-        c = ZONE_COLOR.get(name, (200, 200, 200))
-        cv2.fillPoly(over, [pts], c)
-        cv2.polylines(img, [pts], True, c, 2, cv2.LINE_AA)
+        col = ZONE_COLOR.get(name, (200, 200, 200))
+        cv2.fillPoly(over, [pts], col)
+        cv2.polylines(img, [pts], True, col, 2, cv2.LINE_AA)
     cv2.addWeighted(over, 0.15, img, 0.85, 0, img)
-    for name, poly in zs.items():
-        x = min(p[0] for p in poly) * w
-        y = min(p[1] for p in poly) * h
-        label(img, ZONE_LABEL.get(name, name.upper()), x + 4, y + 20, ZONE_COLOR.get(name, (200, 200, 200)), scale=0.45)
+    many = len(per_counter) > 1
+    for c, name, poly in items:
+        x, y = min(p[0] for p in poly) * w, min(p[1] for p in poly) * h
+        text = ZONE_LABEL.get(name, name.upper()) + (f" ({(counter_names or {}).get(c, c)})" if many else "")
+        label(img, text, x + 4, y + 20, ZONE_COLOR.get(name, (200, 200, 200)), scale=0.45)
 
 
 def person(img, box, role, text, kps=None, kconf=None):

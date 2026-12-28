@@ -22,7 +22,8 @@ type Settings = { max_counters: number; retention_days: number; clip_before_s: n
   has_pin: boolean };
 type Data = { hubs: Hub[]; cameras: Cam[]; settings: Settings; cpus: number; mem_gb: number; data_dir: string };
 type Health = { cpu_pct: number; cpus: number; cpu_model: string; mem_total_mb: number; mem_free_mb: number; temp_c: number | null;
-  ai: { id: string; name: string; fps: number | null; error: string | null }[] };
+  ai: { id: string; name: string; fps: number | null; target: number | null; idle: boolean; error: string | null }[];
+  site: null | { memory_mb: number; people: number; workers: { device: string; where: string; ms: number }[]; capacity: { demand_fps: number; done_fps: number } } };
 type Form = Record<string, any>;
 
 function Field({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) {
@@ -199,8 +200,6 @@ export default function SetupPage() {
           <CardHeader title={t("jgSetAi")} icon="spark" description={t("jgSetAiSub")} />
           {opts && <div className="space-y-4 px-5 pb-5">
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label={t("jgMaxCounters")} hint={t("jgMaxCountersHint").replace("{c}", String(d?.cpus ?? "?")).replace("{m}", String(d?.mem_gb ?? "?"))}>
-                <input className={field} type="number" min={0} max={64} value={opts.max_counters} onChange={(e) => setOpts({ ...opts, max_counters: Number(e.target.value) })} /></Field>
               <Field label={t("jgRetention")} hint={t("jgRetentionHint")}>
                 <input className={field} type="number" min={1} max={3650} value={opts.retention_days} onChange={(e) => setOpts({ ...opts, retention_days: Number(e.target.value) })} /></Field>
             </div>
@@ -212,7 +211,7 @@ export default function SetupPage() {
               <Switch checked={opts.alert_sound} label={t("jgAlertSound")} onChange={(v) => setOpts({ ...opts, alert_sound: v })} />
               <span><span className="font-medium">{t("jgAlertSound")}</span><span className="block text-xs text-muted">{t("jgAlertSoundHint")}</span></span>
             </label>
-            <Button icon="check" onClick={() => saveOpts({ max_counters: opts.max_counters, retention_days: opts.retention_days, clip_before_s: opts.clip_before_s,
+            <Button icon="check" onClick={() => saveOpts({ retention_days: opts.retention_days, clip_before_s: opts.clip_before_s,
               clip_after_s: opts.clip_after_s, alert_sound: opts.alert_sound })}>{t("suSave")}</Button>
           </div>}
         </Card>
@@ -227,10 +226,13 @@ export default function SetupPage() {
                 <div key={a} className="rounded-xl bg-subtle/60 px-3 py-2.5 ring-1 ring-line"><p className="text-[11px] font-medium uppercase tracking-wide text-muted">{a}</p>
                   <p className="num text-xl font-bold">{b}</p><p className="text-[11px] text-muted">{c}</p></div>))}
             </div>
+            {h.site && <div className="rounded-xl bg-subtle/60 px-3 py-2.5 text-xs ring-1 ring-line">
+              <p className="font-semibold">Camera AI: {h.site.capacity.done_fps} of {h.site.capacity.demand_fps} pictures/s asked{h.site.capacity.done_fps < 0.85 * h.site.capacity.demand_fps ? " (this PC is at its limit: cameras are analysed less often)" : ""}</p>
+              <p className="text-muted">{h.site.workers.map((w) => `${w.where} ${w.ms} ms a picture`).join(" · ")} · {h.site.memory_mb} MB · {h.site.people} people in view</p></div>}
             <div><p className="mb-1.5 text-xs font-semibold text-muted">{t("stAiRunning")}</p>
               {!h.ai.length ? <p className="text-xs text-muted">{t("noneOn")}</p> : <ul className="space-y-1">{h.ai.map((a) => (
                 <li key={a.id} className="flex items-center gap-2 text-sm"><Badge tone={a.error ? "bad" : "good"} dot>{a.name}</Badge>
-                  <span className="text-xs text-muted">{a.error ?? (a.fps != null ? `${a.fps} fps` : t("aiStarting"))}</span></li>))}</ul>}
+                  <span className="text-xs text-muted">{a.error ?? (a.fps != null ? `${a.fps} of ${a.target} pictures/s${a.idle ? " (idle: nothing moving)" : ""}` : t("aiStarting"))}</span></li>))}</ul>}
             </div>
             <Button size="sm" variant="ghost" icon="file" onClick={() => window.netraiq.openLogs()}>{t("stLogs")}</Button>
           </div>}

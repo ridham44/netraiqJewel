@@ -27,3 +27,7 @@ engine/_openvino_cache/
 
 # Intel graphics compiler diagnostics written while OpenVINO compiles the model
 kernel.errors.txt
+
+# development site folder and benchmark exports
+engine/_dev_site/
+engine/models/

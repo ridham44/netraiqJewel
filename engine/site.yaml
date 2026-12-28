@@ -1,0 +1,55 @@
+# JewelGuard site engine defaults: ALL the shop's cameras in one process. The app writes <JG_HOME>/site.yaml (cameras,
+# counters, zones, floor calibration); its values override these. Restart the engine after editing.
+
+site:
+  name: Shop
+
+# Written by the app. One entry per analysed camera:
+#   <camera id>:
+#     name: Counter 1 overhead
+#     role: overhead            # overhead (above a counter: what happened) | face (facing customers: who) | wide (corners / middle)
+#     fps: 8                    # analysed pictures per second (default by role: overhead 8, face 4, wide 3)
+#     source: rtsp              # rtsp | webcam | file | stream ; rtsp_url with {password} from <JG_HOME>/<camera id>.secret
+#     rtsp_url: "rtsp://admin:{password}@192.168.0.240:554/cam/realmonitor?channel=1&subtype=0"
+#     width: 1280
+#     height: 720
+#     zones:                    # per counter this camera sees: staff, customer, tray_area, billing, case (fractions 0..1)
+#       <counter id>: {staff: [[x, y], ...], customer: [[x, y], ...]}
+#     floor:                    # optional: 4 floor points in the picture (fractions) and where they are on the shop floor (metres)
+#       image: [[x, y], [x, y], [x, y], [x, y]]
+#       world: [[X, Y], [X, Y], [X, Y], [X, Y]]
+cameras: {}
+counters: {}                     # <counter id>: {name: Counter 1}
+
+models:
+  dir: ""                        # empty = engine/models
+  pose: yolo11n-pose.pt          # people + 17 body points (Ultralytics, AGPL-3.0: see LICENSES-MODELS.md)
+  accel: auto                    # video decoding on the graphics card (auto) or the processor (cpu)
+  imgsz: 640
+  person_conf: 0.3
+
+analysis:
+  devices: auto                  # where the person model runs: auto = Intel graphics + processor; or e.g. "xpu:0", "cpu", "xpu:0,cpu"
+  confirm_frames: 3              # a person must be seen this many times before they are shown / judged
+  forget_after_s: 20             # a track not seen this long is dropped
+  view_fps: 5                    # live view pictures per second per camera (with boxes)
+  torch_threads: 2
+  idle_after_s: 5                # nobody in view this long and the picture still: skip the model...
+  idle_check_s: 1.0              # ...but look at least this often anyway
+  appearance: true               # match people between cameras by appearance too (OpenCV Zoo YouTu ReID)
+  appearance_every_s: 1.0
+  link_m: 1.0                    # two cameras' tracks closer than this on the floor (calibrated cameras) = same person
+
+roles:
+  zone_votes: 9                  # staff / customer from the zone: majority of the last N pictures...
+  zone_majority: 0.6             # ...at least this share of them
+  staff_faces: true              # staff face recognition (Staff page photos)
+  face_every_s: 1.0
+  name_votes: 2                  # agreeing good faces before a person is named staff
+  min_face_px: 28
+
+faces:
+  recogniser: auraface           # auraface (accurate) | sface (light)
+
+perf_every_s: 60                 # PERF line: workers, demand vs done, people, memory, processor, each camera
+log_dir: logs

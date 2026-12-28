@@ -21,6 +21,8 @@ FILES = {
     "face/face_recognition_sface_2021dec.onnx": "https://github.com/opencv/opencv_zoo/raw/main/models/face_recognition_sface/face_recognition_sface_2021dec.onnx",
     # AuraFace (fal.ai, Apache-2.0): only this file of the repository is used (its other files are non-commercial)
     "face/auraface_glintr100.onnx": "https://huggingface.co/fal/AuraFace-v1/resolve/main/glintr100.onnx",
+    # the same person in another camera (appearance), as WorkPass: OpenCV Zoo YouTu person ReID (Apache-2.0)
+    "reid/person_reid_youtu_2021nov.onnx": "https://github.com/opencv/opencv_zoo/raw/main/models/person_reid_youtureid/person_reid_youtu_2021nov.onnx",
 }
 
 

@@ -23,7 +23,7 @@ SKELETON = [(LSHO, RSHO), (LSHO, LELB), (LELB, LWRI), (RSHO, RELB), (RELB, RWRI)
             (LHIP, RHIP), (LHIP, LKNE), (LKNE, LANK), (RHIP, RKNE), (RKNE, RANK)]
 
 
-def enable_openvino_cache(cache_dir: Path):
+def enable_openvino_cache(cache_dir: Path, cpu_threads: int = 0):
     """Compiling the model for the Intel graphics chip takes ~40 s at full processor load at every start. OpenVINO can
     keep the compiled model in a folder: then only the very first start is slow. Ultralytics creates its own
     openvino.Core(), so the class is replaced by one that sets the cache folder."""
@@ -36,11 +36,14 @@ def enable_openvino_cache(cache_dir: Path):
 
         class CachedCore(base):  # type: ignore[misc, valid-type]
             _jg_cache = str(cache_dir)
+            _jg_cpu_threads = int(cpu_threads)   # 0 = OpenVINO decides (all cores)
 
             def __init__(self, *a, **k):
                 super().__init__(*a, **k)
                 try:
                     self.set_property({"CACHE_DIR": self._jg_cache})
+                    if self._jg_cpu_threads:
+                        self.set_property("CPU", {"INFERENCE_NUM_THREADS": self._jg_cpu_threads})
                 except Exception:  # noqa: BLE001
                     pass
 
@@ -58,56 +61,51 @@ class Det:
     kconf: np.ndarray             # 17
 
 
-class PeopleModel:
-    def __init__(self, models_dir: Path, weights: str, tracker: Path, accel="auto", imgsz=640, conf=0.3):
+def devices(pref="auto") -> list[str]:
+    """Where the person model can run, best first: the Intel graphics chip (OpenVINO 'xpu:N') and the processor.
+    pref: auto | cpu | xpu | a list like 'xpu,cpu'. 'auto' = Intel graphics if present, plus the processor."""
+    if isinstance(pref, (list, tuple)):
+        return [str(d) for d in pref]
+    pref = str(pref or "auto").lower()
+    if pref not in ("auto", ""):
+        return [d.strip() for d in pref.split(",") if d.strip()]
+    out = []
+    try:
+        import openvino as ov
+        core = ov.Core()
+        for d in core.available_devices:
+            if d.startswith("GPU") and "intel" in str(core.get_property(d, "FULL_DEVICE_NAME")).lower():
+                out.append(f"xpu:{d.split('.')[1]}" if "." in d else "xpu")
+                break
+    except Exception:  # noqa: BLE001
+        pass
+    return out + ["cpu"]
+
+
+class PoseDetector:
+    """The person model on one device (no tracking: each camera keeps its own tracker, see camstate.py).
+    OpenVINO model (models/<name>_openvino_model) on the Intel graphics ('xpu:N') or the processor ('cpu');
+    the plain .pt on the processor if no OpenVINO export exists."""
+
+    def __init__(self, models_dir: Path, weights: str, device="cpu", imgsz=640, conf=0.3):
         from ultralytics import YOLO
         self.YOLO = YOLO
         self.pt = Path(models_dir) / weights
         if not self.pt.exists():
             raise FileNotFoundError(f"person model missing: {self.pt} (run engine/tools/fetch_models.py)")
-        self.tracker, self.imgsz, self.conf = str(tracker), int(imgsz), float(conf)
-        self.model, self.device, self.where = self._gpu(accel)
-        if self.model is None:
-            self.model = YOLO(str(self.pt), task="pose")
+        self.imgsz, self.conf = int(imgsz), float(conf)
+        ovd = self.pt.with_name(self.pt.stem + "_openvino_model")
+        if (ovd / (self.pt.stem + ".xml")).exists():
+            self.model, self.device = YOLO(str(ovd), task="pose"), device
+            self.where = ("Intel graphics" if device.startswith("xpu") else "processor") + " (OpenVINO)"
+        else:
+            self.model, self.device, self.where = YOLO(str(self.pt), task="pose"), "cpu", "processor (PyTorch; run tools/export_openvino.py)"
+        self.ms = 0.0
         log.info("[ok]  person model %s on the %s", self.pt.name, self.where)
 
-    def _gpu(self, accel):
-        if str(accel).lower() in ("cpu", "off", "false", "0"):
-            return None, None, "processor (accel: cpu)"
-        ovd = self.pt.with_name(self.pt.stem + "_openvino_model")
-        if not (ovd / (self.pt.stem + ".xml")).exists():
-            return None, None, "processor (no OpenVINO model: run tools/export_openvino.py)"
-        try:
-            import openvino as ov
-            core = ov.Core()
-            gpus = [(d, str(core.get_property(d, "FULL_DEVICE_NAME"))) for d in core.available_devices if d.startswith("GPU")]
-            intel = [g for g in gpus if "intel" in g[1].lower()]
-            if not intel:
-                return self.YOLO(str(ovd), task="pose"), "cpu", "processor (OpenVINO; no Intel graphics found)"
-            d, name = intel[0]
-            dev = f"xpu:{d.split('.')[1]}" if "." in d else "xpu"     # Ultralytics: 'xpu[:N]' = OpenVINO 'GPU[.N]'
-            return self.YOLO(str(ovd), task="pose"), dev, f"graphics card: {name}"
-        except Exception as ex:  # noqa: BLE001
-            return None, None, f"processor (graphics card not usable: {str(ex)[:100]})"
-
-    def track(self, frame) -> list[Det]:
-        kw = dict(persist=True, tracker=self.tracker, imgsz=self.imgsz, conf=self.conf, classes=[0], verbose=False)
-        try:
-            r = self.model.track(frame, device=self.device, **kw)[0] if self.device else self.model.track(frame, **kw)[0]
-        except Exception as ex:  # noqa: BLE001
-            if self.device is None:
-                raise
-            log.warning("graphics card failed (%s): person model back on the processor", str(ex)[:160])
-            self.model, self.device, self.where = self.YOLO(str(self.pt), task="pose"), None, "processor (graphics card failed)"
-            r = self.model.track(frame, **kw)[0]
-        out: list[Det] = []
-        if r.boxes is None or r.boxes.id is None:
-            return out
-        ids = r.boxes.id.int().tolist()
-        boxes = r.boxes.xyxy.cpu().numpy()
-        confs = r.boxes.conf.cpu().numpy()
-        kxy = r.keypoints.xy.cpu().numpy() if r.keypoints is not None else np.zeros((len(ids), 17, 2))
-        kcf = r.keypoints.conf.cpu().numpy() if r.keypoints is not None and r.keypoints.conf is not None else np.ones((len(ids), 17))
-        for tid, b, c, k, kc in zip(ids, boxes, confs, kxy, kcf):
-            out.append(Det(int(tid), b, float(c), k, kc))
-        return out
+    def detect(self, frame):
+        import time
+        t = time.perf_counter()
+        r = self.model.predict(frame, imgsz=self.imgsz, conf=self.conf, classes=[0], verbose=False, device=self.device)[0]
+        self.ms = 0.8 * self.ms + 0.2 * (time.perf_counter() - t) * 1000 if self.ms else (time.perf_counter() - t) * 1000
+        return r

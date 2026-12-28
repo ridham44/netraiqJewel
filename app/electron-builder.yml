@@ -18,12 +18,18 @@ extraResources:
     to: icon.png
   - from: ../engine
     to: engine
-    filter: ["*.py", "*.yaml", "jg/*.py", "models/**/*", "!.venv/**", "!tests/**", "!_dev_counter/**"]
+    filter: ["*.py", "*.yaml", "jg/*.py", "models/yolo11n-pose.pt", "models/yolo11n-pose_openvino_model/**", "models/face/**",
+             "models/reid/**"]
   - from: ../LICENSES-MODELS.md
     to: LICENSES-MODELS.md
   - from: python
     to: python
     filter: ["**/*", "!**/__pycache__/**"]
+# the Visual C++ runtime next to the app (the database module needs it; a clean Windows may not have it)
+extraFiles:
+  - from: python
+    to: .
+    filter: ["*140*.dll"]
 win:
   target: [{ target: nsis, arch: [x64] }]
   icon: build/icon.png

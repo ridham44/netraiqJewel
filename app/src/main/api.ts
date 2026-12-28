@@ -6,7 +6,7 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type Cam, type Hub, cams, decrypt, encrypt, hubChannelSource, hubs } from "./cameras";
-import { type Pt, type Zones, ZONE_NAMES, counterById, counters } from "./counters";
+import { type Counter, type Pt, type Role, type Zones, DEFAULT_FPS, ZONE_NAMES, aiCameras, camAi, counterById, counterCams, counters, zonesOn } from "./counters";
 import { categoryCounts, listNotifications, unreadSummary } from "./events";
 import { DEFAULTS, closeDb, db, getSettings, openDb, setSetting } from "./db";
 import { DigestClient } from "./digest";
@@ -79,51 +79,99 @@ const HOST = /^[A-Za-z0-9.-]{1,253}$/;
 const newId = (p: string) => `${p}-${randomBytes(5).toString("hex")}`;
 function camOrFail(id: string): Cam { return cams().find((c) => c.id === id) ?? fail("Camera not found", 404); }
 
-// ------------------------------------------------------------------ cameras (pictures) and counters
+// ------------------------------------------------------------------ cameras: pictures, AI, role, rate, floor calibration
+function camView(c: Cam, ks: Counter[], analysed: Map<string, { role: Role; fps: number }>) {
+  const sn = engines.snaps.get(c.id), ai = camAi(c), a = analysed.get(c.id);
+  const used = ks.flatMap((k) => counterCams(k).filter((x) => x.cam.id === c.id).map((x) => ({ counter: k.id, name: k.name, role: x.role })));
+  return { id: c.id, name: c.name, hint: c.hint ?? (c.kind === "nvr" ? `Channel ${c.channel}` : c.kind === "ip" ? "IP camera" : "Webcam"),
+    kind: c.kind, can_ai: c.canAi, ai_on: !!c.ai_on, analysed: !!a, role: a?.role ?? ai.role ?? null, role_set: ai.role ?? null,
+    fps: a?.fps ?? ai.fps ?? null, floor: ai.floor ?? null, reading: engines.reads(c.id),
+    has_snap: !!sn?.jpg, snap_age: sn?.t ? Math.round((Date.now() - sn.t) / 1000) : null, snap_err: sn?.err ?? null,
+    can_live: !!(c.src.rtsp_url || c.src.webcam !== null), used };
+}
 route("GET /api/cameras", () => {
-  const ks = counters();
+  const ks = counters(), analysed = new Map(aiCameras().map((x) => [x.cam.id, { role: x.role, fps: x.fps }]));
+  return { cameras: cams().filter((c) => c.enabled).map((c) => camView(c, ks, analysed)), default_fps: DEFAULT_FPS };
+});
+function setCamAi(id: string, patch: Record<string, unknown>) {
+  const row = db.prepare("select settings from cameras where id = ?").get(id) as { settings: string } | undefined ?? fail("Camera not found", 404);
+  const s = JSON.parse(row.settings || "{}");
+  s.jg = { ...(s.jg ?? {}), ...patch };
+  for (const k of Object.keys(s.jg)) if (s.jg[k] === null || s.jg[k] === undefined) delete s.jg[k];
+  db.prepare("update cameras set settings = ? where id = ?").run(JSON.stringify(s), id);
+}
+/** AI for one camera: {ai_on, role: overhead|face|wide|null (= automatic), fps: 1..15|null (= by role)}. */
+route("PUT /api/cameras/:id/ai", async ({ params, body: b }) => {
+  const c = camOrFail(params.id);
+  if (b.ai_on !== undefined) {
+    if (b.ai_on && !c.canAi) fail("This camera has no video stream (RTSP) for the AI.");
+    db.prepare("update cameras set ai_on = ? where id = ?").run(b.ai_on ? 1 : 0, c.id);
+  }
+  const patch: Record<string, unknown> = {};
+  if (b.role !== undefined) patch.role = b.role === null || b.role === "" ? null : ["overhead", "face", "wide"].includes(b.role) ? b.role : fail("role: overhead, face or wide");
+  if (b.fps !== undefined) patch.fps = b.fps === null || b.fps === "" ? null : int(b.fps, 1, 15, "Pictures a second");
+  if (Object.keys(patch).length) setCamAi(c.id, patch);
+  await engines.apply();
+  return { ok: true };
+});
+/** Floor calibration: 4 points in the picture (fractions) and where they are on the shop floor (metres), or null. */
+route("PUT /api/cameras/:id/floor", async ({ params, body: b }) => {
+  const c = camOrFail(params.id);
+  if (b.floor === null) { setCamAi(c.id, { floor: null }); await engines.apply(); return { ok: true }; }
+  const pts = (v: unknown, lo: number, hi: number, what: string): Pt[] => {
+    if (!Array.isArray(v) || v.length !== 4) fail(`${what}: exactly 4 points.`);
+    return (v as unknown[]).map((p) => {
+      const a = Array.isArray(p) ? p.map(Number) : [];
+      if (a.length !== 2 || a.some((x) => !Number.isFinite(x) || x < lo || x > hi)) fail(`${what}: a point is out of range.`);
+      return [Math.round(a[0] * 1e4) / 1e4, Math.round(a[1] * 1e4) / 1e4] as Pt;
+    });
+  };
+  const image = pts(b.floor?.image, 0, 1, "Picture points"), world = pts(b.floor?.world, -1000, 1000, "Floor positions (metres)");
+  const area = Math.abs(world.reduce((s, p, i) => s + p[0] * world[(i + 1) % 4][1] - world[(i + 1) % 4][0] * p[1], 0)) / 2;
+  if (area < 0.25) fail("The 4 floor positions must enclose an area (at least 0.5 m x 0.5 m); check the metres.");
+  setCamAi(c.id, { floor: { image, world } });
+  await engines.apply();
+  return { ok: true };
+});
+
+// ------------------------------------------------------------------ the whole shop now (site engine)
+route("GET /api/site", async () => {
+  const d = await engines.state();
+  const ks = counters(), name = new Map(cams().map((c) => [c.id, c.name]));
   return {
-    cameras: cams().filter((c) => c.enabled).map((c) => {
-      const sn = engines.snaps.get(c.id);
-      // the counter (and role) whose engine reads this camera now: its picture comes from that engine
-      const k = ks.find((x) => engines.running(x.id) && (x.overhead?.id === c.id || x.face?.id === c.id));
-      const used = ks.filter((x) => x.overhead?.id === c.id || x.face?.id === c.id)
-        .map((x) => ({ counter: x.id, name: x.name, role: x.overhead?.id === c.id ? "overhead" : "face" }));
-      return { id: c.id, name: c.name, hint: c.hint ?? (c.kind === "nvr" ? `Channel ${c.channel}` : c.kind === "ip" ? "IP camera" : "Webcam"),
-        kind: c.kind, can_ai: c.canAi, has_snap: !!sn?.jpg, snap_age: sn?.t ? Math.round((Date.now() - sn.t) / 1000) : null,
-        snap_err: sn?.err ?? null, can_live: !!(c.src.rtsp_url || c.src.webcam !== null), used,
-        engine: k ? { counter: k.id, role: k.overhead?.id === c.id ? "overhead" : "face" } : null };
-    }),
+    running: engines.running, cameras_wanted: aiCameras().length,
+    live: d && { uptime_s: d.uptime_s, memory_mb: d.memory_mb, staff_faces: d.staff_faces, appearance: d.appearance, workers: d.workers, capacity: d.capacity,
+      people: (d.people ?? []).map((p: any) => ({ ...p, camera_names: (p.cameras ?? []).map((c: string) => name.get(c) ?? c),
+        counter_names: (p.counters ?? []).map((c: string) => ks.find((k) => k.id === c)?.name ?? c) })),
+      cameras: Object.fromEntries(Object.entries(d.cameras ?? {}).map(([id, c]: [string, any]) => [id, { name: c.name, role: c.role, ok: c.ok, error: c.error,
+        camera_fps: c.camera_fps, ai_fps: c.ai_fps, target_fps: c.target_fps, idle: c.idle, floor: c.floor, people: c.people }])) },
   };
 });
 
-function counterView(k: ReturnType<typeof counters>[number], state: any) {
-  const people = (role: "overhead" | "face") => (state?.cameras?.[role]?.people ?? []) as { role: string }[];
-  const cam = (c: Cam | null) => c && { id: c.id, name: c.name, enabled: !!c.enabled, can_ai: c.canAi };
+// ------------------------------------------------------------------ counters
+function counterView(k: Counter, d: any) {
+  const live = (id: string) => d?.cameras?.[id];
   return {
-    id: k.id, name: k.name, enabled: !!k.enabled, ready: k.ready, running: engines.running(k.id), zones: k.zones,
-    overhead: cam(k.overhead), face: cam(k.face),
-    live: state && {
-      uptime_s: state.uptime_s, memory_mb: state.memory_mb, staff_faces: state.staff_faces,
-      cameras: Object.fromEntries(Object.entries(state.cameras ?? {}).map(([role, c]: [string, any]) => [role, {
-        ok: c.ok, error: c.error, camera_fps: c.camera_fps, ai_fps: c.ai_fps, device: c.device, size: c.size, people: c.people }])),
-      staff_now: people("overhead").filter((p) => p.role === "staff").length,
-      customers_now: people("overhead").filter((p) => p.role === "customer").length,
-    },
+    id: k.id, name: k.name, enabled: !!k.enabled, ready: k.ready, running: engines.running && !!d?.counters?.[k.id], zones: k.zones,
+    overhead: k.overhead && { id: k.overhead.id, name: k.overhead.name }, face: k.face && { id: k.face.id, name: k.face.name },
+    views: k.views.map((v) => ({ id: v.id, name: v.name })),
+    cameras: counterCams(k).map(({ cam, role }) => ({ id: cam.id, name: cam.name, role, zones: zonesOn(k, cam.id, role),
+      live: live(cam.id) && { ok: live(cam.id).ok, error: live(cam.id).error, camera_fps: live(cam.id).camera_fps, ai_fps: live(cam.id).ai_fps,
+        target_fps: live(cam.id).target_fps, idle: live(cam.id).idle, people: live(cam.id).people } })),
+    live: d && d.counters?.[k.id] ? { uptime_s: d.uptime_s, memory_mb: d.memory_mb, staff_faces: d.staff_faces,
+      staff_now: d.counters[k.id].staff_now, customers_now: d.counters[k.id].customers_now } : null,
   };
 }
 route("GET /api/counters", async () => {
-  const list = counters();
-  const out = [];
-  for (const k of list) out.push(counterView(k, k.enabled ? await engines.state(k.id) : null));
-  return { counters: out, zone_names: ZONE_NAMES };
+  const d = await engines.state();
+  return { counters: counters().map((k) => counterView(k, k.enabled ? d : null)), zone_names: ZONE_NAMES };
 });
 route("GET /api/counters/:id", async ({ params }) => {
   const k = counterById(params.id) ?? fail("Counter not found", 404);
-  return counterView(k, k.enabled ? await engines.state(k.id) : null);
+  return counterView(k, k.enabled ? await engines.state() : null);
 });
 
-function counterCams(b: any, selfId: string | null) {
+function counterCamsBody(b: any, selfId: string | null) {
   const out: Record<string, string | null> = {};
   if (b.overhead_camera_id !== undefined) {
     const c = camOrFail(String(b.overhead_camera_id));
@@ -132,30 +180,36 @@ function counterCams(b: any, selfId: string | null) {
     if (used) fail(`That camera is already the overhead camera of "${used.name}".`);
     out.overhead_camera_id = c.id;
   }
-  if (b.face_camera_id !== undefined) {
-    out.face_camera_id = b.face_camera_id ? camOrFail(String(b.face_camera_id)).id : null;   // may be shared by counters
-  }
+  if (b.face_camera_id !== undefined) out.face_camera_id = b.face_camera_id ? camOrFail(String(b.face_camera_id)).id : null;   // may be shared
   if (out.face_camera_id && out.face_camera_id === (out.overhead_camera_id ?? counterById(selfId ?? "")?.overhead?.id))
     fail("The face camera must be a different camera from the overhead camera.");
   return out;
 }
+/** "Also seen by": other cameras (corners, middle) that see this counter, as camera ids. */
+function viewsBody(b: any, settings: Record<string, any>) {
+  if (b.views === undefined) return settings;
+  const ids: string[] = (Array.isArray(b.views) ? b.views : []).map(String).slice(0, 12);
+  for (const id of ids) if (!camOrFail(id).canAi) fail("A camera that sees the counter has no video stream (RTSP).");
+  return { ...settings, views: [...new Set(ids)] };
+}
 route("POST /api/counters", async ({ body: b }) => {
   const name = str(b.name, 80) || fail("Name is required.");
   if (!b.overhead_camera_id) fail("Choose the overhead camera (the one above the counter).");
-  const cs = counterCams(b, null), id = newId("ctr");
+  const cs = counterCamsBody(b, null), id = newId("ctr");
   const n = db.prepare("select coalesce(max(sort), 0) + 1 n from counters").get() as { n: number };
-  db.prepare("insert into counters (id, name, overhead_camera_id, face_camera_id, sort) values (?, ?, ?, ?, ?)")
-    .run(id, name, cs.overhead_camera_id, cs.face_camera_id ?? null, n.n);
+  db.prepare("insert into counters (id, name, overhead_camera_id, face_camera_id, sort, settings) values (?, ?, ?, ?, ?, ?)")
+    .run(id, name, cs.overhead_camera_id, cs.face_camera_id ?? null, n.n, JSON.stringify(viewsBody(b, {})));
   await engines.apply();
   return { ok: true, id };
 });
 route("PATCH /api/counters/:id", async ({ params, body: b }) => {
-  if (!counterById(params.id)) fail("Counter not found", 404);
-  const set: Record<string, unknown> = { ...counterCams(b, params.id) };
+  const k = counterById(params.id) ?? fail("Counter not found", 404);
+  const set: Record<string, unknown> = { ...counterCamsBody(b, params.id) };
   if (b.name !== undefined) set.name = str(b.name, 80) || fail("Name is required.");
   if (b.enabled !== undefined) set.enabled = b.enabled ? 1 : 0;
+  if (b.views !== undefined) set.settings = JSON.stringify(viewsBody(b, k.settings));
   const cols = Object.keys(set);
-  if (cols.length) db.prepare(`update counters set ${cols.map((c) => `${c} = ?`).join(", ")} where id = ?`).run(...cols.map((k) => set[k]), params.id);
+  if (cols.length) db.prepare(`update counters set ${cols.map((c) => `${c} = ?`).join(", ")} where id = ?`).run(...cols.map((x) => set[x]), params.id);
   await engines.apply();
   return { ok: true };
 });
@@ -164,14 +218,14 @@ route("DELETE /api/counters/:id", async ({ params }) => {
   await engines.apply();
   return { ok: true };
 });
-/** Zones of one camera of a counter: {role: "overhead" | "face", zones: {staff: [[x, y], ...], ...}} (0..1 of the picture). */
+/** Zones of a counter on one of its cameras: {camera: <camera id>, zones: {staff: [[x, y], ...], ...}} (0..1 of the picture). */
 route("PUT /api/counters/:id/zones", async ({ params, body: b }) => {
   const k = counterById(params.id) ?? fail("Counter not found", 404);
-  const role = b.role === "face" ? "face" : b.role === "overhead" ? "overhead" : fail("role: overhead or face");
-  const allowed: readonly string[] = ZONE_NAMES[role];
+  const cc = counterCams(k).find((x) => x.cam.id === String(b.camera)) ?? fail("That camera is not one of this counter's cameras.");
+  const allowed: readonly string[] = ZONE_NAMES[cc.role];
   const zones: Record<string, Pt[]> = {};
   for (const [name, poly] of Object.entries((b.zones ?? {}) as Record<string, unknown>)) {
-    if (!allowed.includes(name)) fail(`Unknown zone "${name}" for the ${role} camera.`);
+    if (!allowed.includes(name)) fail(`Zone "${name}" is not used on a ${cc.role} camera.`);
     if (!Array.isArray(poly) || poly.length < 3 || poly.length > 40) fail(`Zone "${name}" needs 3 to 40 points.`);
     zones[name] = (poly as unknown[]).map((p: unknown) => {
       const a = Array.isArray(p) ? p.map(Number) : [];
@@ -179,7 +233,8 @@ route("PUT /api/counters/:id/zones", async ({ params, body: b }) => {
       return [Math.round(a[0] * 1e4) / 1e4, Math.round(a[1] * 1e4) / 1e4] as Pt;
     });
   }
-  const all: Zones = { ...k.zones, [role]: zones };
+  const all: Zones = { ...k.zones, [cc.cam.id]: zones };
+  if (cc.role !== "wide") delete (all as Record<string, unknown>)[cc.role];       // old per-role entry replaced
   db.prepare("update counters set zones = ? where id = ?").run(JSON.stringify(all), k.id);
   await engines.apply();                                   // the engine restarts with the new zones
   return { ok: true, zones: all };

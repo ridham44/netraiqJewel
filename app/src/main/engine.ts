@@ -1,6 +1,8 @@
-// The counter engines: one Python process (engine/jewelguard.py) per enabled counter, up to max_counters, restarted after
-// a crash with backoff, stopped when the counter is switched off. Adapted from NetraIQ WorkPass desktop/src/main/engine.ts
-// (one process per camera there). Also still pictures of the cameras that no engine is reading (Cameras page / zones).
+// The site engine: ONE Python process (engine/jewelguard.py) that analyses all the shop's AI cameras (counters.ts:
+// aiCameras), restarted after a crash with backoff, restarted with new settings when cameras / zones change, stopped
+// when no camera needs AI. Adapted from NetraIQ WorkPass desktop/src/main/engine.ts (one process per camera there).
+// Also still pictures of the cameras the engine is not reading (Cameras page / zones), and the system notices
+// (camera offline, AI restarted).
 import { ChildProcess, execFile, spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
@@ -9,8 +11,7 @@ import * as net from "node:net";
 import * as os from "node:os";
 import * as path from "node:path";
 import { type Cam, cams } from "./cameras";
-import { type Counter, counters, slotHash, writeSlot } from "./counters";
-import { counterCap } from "./db";
+import { SITE_ID, aiCameras, counters, siteHash, writeSite } from "./counters";
 import { DigestClient } from "./digest";
 import { importEngineEvents, resolveNotice, systemNotice } from "./events";
 import { errText, fileLog, sleep } from "./log";
@@ -46,13 +47,11 @@ export function engineGet(port: number, p: string, timeout = 5000): Promise<Buff
   });
 }
 
-const wanted = (): Counter[] => counters().filter((k) => k.enabled && k.ready).slice(0, counterCap());
-
 class EngineManager {
-  procs = new Map<string, Proc>();
-  crashes = new Map<string, { n: number; next: number }>();
+  proc: Proc | null = null;
+  crash = { n: 0, next: 0 };
   snaps = new Map<string, { jpg: Buffer | null; t: number; err: string | null }>();
-  states = new Map<string, { t: number; d: any }>();
+  private st: { t: number; d: any } | null = null;
   private clients = new Map<string, DigestClient>();
   private stopping = false;
   private applying: Promise<void> = Promise.resolve();
@@ -69,35 +68,29 @@ class EngineManager {
     while (!this.stopping) { try { await fn(); } catch (e) { log.warn(errText(e)); } await sleep(ms); }
   }
 
-  running(id: string) { const x = this.procs.get(id); return !!x && x.p.exitCode === null && x.p.signalCode === null; }
-  portOf(id: string) { return this.running(id) ? this.procs.get(id)!.port : null; }
-  /** Cameras an engine is reading now (their pictures come from the engine, not from snapshots). */
-  busyCams(): Set<string> {
-    const s = new Set<string>();
-    for (const k of counters()) if (this.running(k.id)) { if (k.overhead) s.add(k.overhead.id); if (k.face) s.add(k.face.id); }
-    return s;
-  }
+  get running() { const x = this.proc; return !!x && x.p.exitCode === null && x.p.signalCode === null; }
+  get port() { return this.running ? this.proc!.port : null; }
+  /** Is this camera analysed now (its pictures come from the engine)? */
+  reads(camId: string) { return this.running && !!this.st?.d?.cameras?.[camId]; }
+  busyCams(): Set<string> { return new Set(this.running ? aiCameras().map((x) => x.cam.id) : []); }
 
-  /** Start / stop / restart engines to match the counters. One change at a time. */
+  /** Start / restart / stop the site engine to match the cameras and counters. */
   apply() {
     const run = async () => {
       if (this.stopping) return;
-      const want = wanted();
-      const hashes = new Map(want.map((k) => [k.id, slotHash(k)]));
-      for (const [id, x] of [...this.procs]) if (hashes.get(id) !== x.hash) await this.stop(id);
-      for (const k of want) {
-        if (this.procs.has(k.id)) continue;
-        if (os.freemem() / 2 ** 20 < 700) { log.warn(`not starting counter ${k.name}: low memory`); continue; }
-        await this.startOne(k, hashes.get(k.id)!);
-        await sleep(2000);
+      const want = aiCameras().length > 0, hash = want ? siteHash() : "";
+      if (this.proc && (!want || this.proc.hash !== hash)) await this.stop();
+      if (want && !this.proc) {
+        if (os.freemem() / 2 ** 20 < 700) { log.warn("not starting the camera AI: low memory"); return; }
+        await this.startSite(hash);
       }
     };
-    this.applying = this.applying.then(run, run).catch((e) => log.warn(`engines: ${errText(e)}`));
+    this.applying = this.applying.then(run, run).catch((e) => log.warn(`engine: ${errText(e)}`));
     return this.applying;
   }
 
-  private async startOne(k: Counter, hash: string) {
-    const dir = writeSlot(k), port = await freePort();
+  private async startSite(hash: string) {
+    const dir = writeSite(), port = await freePort();
     const out = fs.openSync(path.join(dir, "run.log"), "a");
     const p = spawn(pythonPath(), [path.join(ENGINE, "jewelguard.py")], {
       cwd: dir, stdio: ["ignore", out, out], windowsHide: true,
@@ -106,74 +99,69 @@ class EngineManager {
         YOLO_OFFLINE: "true", YOLO_AUTOINSTALL: "false", YOLO_CONFIG_DIR: path.join(SLOTS, "_ultralytics") },
     });
     fs.closeSync(out);
-    p.on("error", (e) => log.warn(`${k.name}: ${errText(e)}`));
-    this.procs.set(k.id, { p, port, hash, started: Date.now() });
-    log.info(`counter engine started: ${k.name} (port ${port}, pid ${p.pid})`);
+    p.on("error", (e) => log.warn(`camera AI: ${errText(e)}`));
+    this.proc = { p, port, hash, started: Date.now() };
+    log.info(`camera AI started: ${aiCameras().length} cameras (port ${port}, pid ${p.pid})`);
   }
 
-  async stop(id: string) {
-    const x = this.procs.get(id);
-    this.procs.delete(id);
-    this.states.delete(id);
+  async stop() {
+    const x = this.proc;
+    this.proc = null;
+    this.st = null;
     await killTree(x?.p);
-    if (x) log.info(`counter engine stopped: ${id}`);
+    if (x) log.info("camera AI stopped");
   }
 
   private async watchdog() {
-    for (const [id, x] of [...this.procs]) {
-      const cr = this.crashes.get(id) ?? { n: 0, next: 0 };
-      if (this.running(id)) { if (cr.n && Date.now() - cr.next > 600_000) this.crashes.delete(id); continue; }
-      if (cr.next > Date.now()) continue;
-      const wait = Math.min(300_000, 10_000 * 2 ** cr.n);
-      log.warn(`counter engine ${id} stopped (exit ${x.p.exitCode}); restarting, next wait ${wait / 1000}s (see slots/${id}/run.log)`);
-      this.crashes.set(id, { n: cr.n + 1, next: Date.now() + wait });
-      this.procs.delete(id);
-      const k = counters().find((c) => c.id === id);
-      if (k) systemNotice(id, "engine_restarted", `${k.name}: AI stopped and is being restarted`,
-        `The counter's AI stopped unexpectedly (exit code ${x.p.exitCode}). Nothing was watched until it restarted. Details: slots\\${id}\\run.log.`);
-    }
-    if (this.procs.size < wanted().length) await this.apply();
+    const x = this.proc;
+    if (x && !this.running) {
+      if (this.crash.next > Date.now()) return;
+      const wait = Math.min(300_000, 10_000 * 2 ** this.crash.n);
+      log.warn(`camera AI stopped (exit ${x.p.exitCode}); restarting, next wait ${wait / 1000}s (see slots/${SITE_ID}/run.log)`);
+      this.crash = { n: this.crash.n + 1, next: Date.now() + wait };
+      this.proc = null;
+      systemNotice(null, "engine_restarted", "Camera AI stopped and is being restarted",
+        `The camera AI stopped unexpectedly (exit code ${x.p.exitCode}). Nothing was watched until it restarted. Details: slots\\${SITE_ID}\\run.log.`);
+    } else if (this.running && this.crash.n && Date.now() - this.crash.next > 600_000) this.crash = { n: 0, next: 0 };
+    if (!this.proc) await this.apply();
   }
 
-  /** A camera of a running counter that sends no pictures for 30 s gets one "Camera offline" notice, closed when it is back. */
+  /** A camera that sends no pictures for 30 s gets one "Camera offline" notice, closed when it is back. */
   private camDown = new Map<string, { since: number; notice: string | null }>();
   private async cameraWatch() {
+    const d = this.running ? await this.state() : null;
     const seen = new Set<string>();
-    for (const k of counters()) {
-      if (!this.running(k.id)) continue;
-      const d = await this.state(k.id);
-      if (!d?.cameras) continue;
-      for (const [role, c] of Object.entries(d.cameras) as [string, any][]) {
-        const key = `${k.id}:${role}`, down = this.camDown.get(key);
-        seen.add(key);
-        if (!c.ok && !c.ended) {
-          if (!down) this.camDown.set(key, { since: Date.now(), notice: null });
-          else if (!down.notice && Date.now() - down.since > 30_000) {
-            const cam = role === "overhead" ? k.overhead : k.face;
-            down.notice = systemNotice(k.id, "camera_offline", `${k.name}: ${role === "overhead" ? "overhead" : "face"} camera offline`,
-              `${cam?.name ?? "The camera"} sends no pictures${c.error ? ` (${c.error})` : ""}.`);
-          }
-        } else if (down) {
-          if (down.notice) resolveNotice(down.notice, `Back at ${new Date().toLocaleTimeString("en-IN")}.`);
-          this.camDown.delete(key);
+    for (const [id, c] of Object.entries(d?.cameras ?? {}) as [string, any][]) {
+      const down = this.camDown.get(id);
+      seen.add(id);
+      if (!c.ok && !c.ended) {
+        if (!down) this.camDown.set(id, { since: Date.now(), notice: null });
+        else if (!down.notice && Date.now() - down.since > 30_000) {
+          const k = counters().find((x) => [x.overhead?.id, x.face?.id, ...x.views.map((v) => v.id)].includes(id));
+          down.notice = systemNotice(k?.id ?? null, "camera_offline", `${c.name ?? id}: camera offline`,
+            `${c.name ?? "The camera"} sends no pictures${c.error ? ` (${c.error})` : ""}.${k ? ` It watches ${k.name}.` : ""}`);
         }
+      } else if (down) {
+        if (down.notice) resolveNotice(down.notice, `Back at ${new Date().toLocaleTimeString("en-IN")}.`);
+        this.camDown.delete(id);
       }
     }
-    for (const key of [...this.camDown.keys()]) if (!seen.has(key)) this.camDown.delete(key);   // counter stopped: forget
+    for (const id of [...this.camDown.keys()]) if (!seen.has(id)) this.camDown.delete(id);
   }
 
   /** The engine's live state (/api/state), at most 1 s old. */
-  async state(id: string): Promise<any | null> {
-    const port = this.portOf(id);
+  async state(): Promise<any | null> {
+    const port = this.port;
     if (!port) return null;
-    const c = this.states.get(id);
-    if (c && Date.now() - c.t < 1000) return c.d;
+    if (this.st && Date.now() - this.st.t < 1000) return this.st.d;
     try {
       const d = JSON.parse((await engineGet(port, "/api/state", 4000)).toString("utf-8"));
-      this.states.set(id, { t: Date.now(), d });
+      this.st = { t: Date.now(), d };
       return d;
-    } catch { return c?.d ?? null; }
+    } catch { return this.st?.d ?? null; }
   }
+  /** Last state without waiting (health page). */
+  lastState() { return this.running ? this.st?.d ?? null : null; }
 
   // ------------------------------------------------------------------ still pictures (Cameras page, zone drawing)
   private async snapshots() {
@@ -195,7 +183,7 @@ class EngineManager {
   async stopAll() {
     this.stopping = true;
     await this.applying.catch(() => undefined);
-    for (const id of [...this.procs.keys()]) await this.stop(id);
+    await this.stop();
   }
 }
 export const engines = new EngineManager();

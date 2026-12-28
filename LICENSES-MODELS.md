@@ -11,6 +11,7 @@ before commercial use (design section 12).
 | face/face_detection_yunet_2023mar.onnx | face detector | OpenCV Zoo | MIT | Yes |
 | face/face_recognition_sface_2021dec.onnx | staff face recogniser (light fallback) | OpenCV Zoo | Apache-2.0 | Yes |
 | face/auraface_glintr100.onnx | staff face recogniser | fal.ai AuraFace-v1 (only this file of the repository) | Apache-2.0 | Yes |
+| reid/person_reid_youtu_2021nov.onnx | the same person in another camera (appearance) | OpenCV Zoo (YouTu person ReID) | Apache-2.0 | Yes |
 
 Planned (not shipped yet): MediaPipe Hands (Apache-2.0, M2), a zero-shot jewellery detector (YOLO-World: AGPL-3.0,
 flagged; OWLv2: Apache-2.0, M2), a trained jewellery / tray detector (RT-DETR, Apache-2.0, M5), a concealment model (M4/M5).

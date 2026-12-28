@@ -62,7 +62,9 @@ class Camera(threading.Thread):
                 log.error(self.error)
                 time.sleep(3)
 
-    def _fit(self, f):
+    def fit(self, f):
+        """The picture at the analysis size (only for pictures that are analysed or shown: resizing all 30 a second
+        of every camera cost a processor core on an 8-camera site)."""
         w, h = self.size
         return f if (f.shape[1], f.shape[0]) == (w, h) else cv2.resize(f, (w, h), interpolation=cv2.INTER_AREA)
 
@@ -98,7 +100,7 @@ class Camera(threading.Thread):
                 ok, f = cap.read()
                 if not ok or f is None:
                     raise RuntimeError("RTSP stream ended")
-                yield self._fit(f)
+                yield f
         finally:
             cap.release()
 
@@ -119,7 +121,7 @@ class Camera(threading.Thread):
                 wait = t0 + n / fps - time.time()
                 if wait > 0:
                     time.sleep(wait)
-                yield self._fit(f)
+                yield f
             cap.release()
             if not loop:
                 log.info("REPLAY %s camera: end of file", self.role)
@@ -144,7 +146,7 @@ class Camera(threading.Thread):
                 ok, f = cap.read()
                 if not ok or f is None:
                     raise RuntimeError("webcam stopped sending pictures")
-                yield self._fit(f)
+                yield f
         finally:
             cap.release()
 
@@ -161,6 +163,6 @@ class Camera(threading.Thread):
                 jpg, buf = buf[a:b + 2], buf[b + 2:]
                 f = cv2.imdecode(np.frombuffer(jpg, np.uint8), cv2.IMREAD_COLOR)
                 if f is not None:
-                    yield self._fit(f)
+                    yield f
             elif len(buf) > 3_000_000:
                 buf = buf[-500_000:]

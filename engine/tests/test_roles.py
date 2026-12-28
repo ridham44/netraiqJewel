@@ -27,7 +27,13 @@ def test_inside_polygon():
 def test_clean_drops_bad_polygons():
     z = Z.clean({"staff": [[0, 0], [1, 0]], "customer": [[0, 0], [2, 0], [1, 1]], "x": "bad"})
     assert "staff" not in z and "x" not in z
-    assert z["customer"][1] == (1.0, 0.0)
+    assert z["customer"][0][1] == (1.0, 0.0)
+
+
+def test_zones_of_two_counters_on_one_camera():
+    merged, own = Z.by_counter({"c1": {"staff": [[0, 0], [0.4, 0], [0.4, 0.4]]}, "c2": {"staff": [[0.6, 0], [1, 0], [1, 0.4]]}})
+    assert len(merged["staff"]) == 2 and set(own) == {"c1", "c2"}
+    assert Z.zone_at(merged, 0.3, 0.1) == "staff" and Z.zone_at(merged, 0.9, 0.1) == "staff" and Z.zone_at(merged, 0.5, 0.1) is None
 
 
 def test_default_is_customer():

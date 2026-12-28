@@ -78,6 +78,8 @@ const MIGRATIONS: string[] = [
    alter table events_new rename to events;
    create index events_ts on events(ts);
    create index events_rule on events(rule, ts);`,
+  // 3: red marks on "the moment" photo (where to look: the suspect's hands, the person, a piece), fractions of the photo
+  `alter table events add column marks text not null default '[]';`,
 ];
 
 export let db: Database.Database;

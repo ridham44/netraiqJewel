@@ -8,13 +8,20 @@ structure and data model: [docs/M1-proposal.md](docs/M1-proposal.md); model and 
 
 | Folder | What |
 |---|---|
-| `engine/` | Python engine, one process per counter (`jewelguard.py`, modules in `jg/`). Based on NetraIQ WorkPass's engine |
+| `engine/` | Python site engine: all cameras in one process (`jewelguard.py`, modules in `jg/`). Based on NetraIQ WorkPass's engine |
 | `app/` | Electron + React + SQLite desktop app (from NetraIQ WorkPass `desktop/`) |
 | `datasets/` | downloaded test / training data (not in git) |
 
-Status: **M1** (counters, zones, staff / customer on both cameras, live view, PERF log) plus the **Notifications**
-page (alarm / warning / clip / system categories, evidence player, review). Alarms and warnings themselves come
-with M2-M4 (jewellery and tray detection, custody rules, concealment); today only system notices are real.
+Status: **M1** plus: the **site engine** (ALL the shop's cameras in one process: overhead, face, corners, middle; one
+shop-wide number per person across cameras via floor calibration + appearance; staff / customer decided once), the
+**Notifications** page (categories, date range, evidence player with red marks, review), and the **custody rules with
+shop tags** (a customer's own untagged jewellery never alarms; tray short / tray swap / tag removed / left with customer).
+Alarms and warnings themselves need the jewellery / tray detector (M2); today only system notices are real.
+
+Measured on the development PC (i9-9880H, Intel UHD 630, 16 GB): the person model does ~20 pictures/s on the Intel
+graphics + ~9 on the processor = ~29 pictures/s shared by all cameras (`engine/tools/bench.py`). 8 cameras (2 counters
+with overhead + face, 4 corner / middle) ran at 28.9 pictures/s in proportion to their targets (overhead 6.6 of 8, face
+3.2 of 4, wide 2.5 of 3), 875 MB of memory.
 
 ## Development setup (Windows)
 
@@ -44,13 +51,13 @@ without administrator rights: `engine\.venv\Scripts\pip install msvc-runtime`, t
 
 ```powershell
 # engine alone, playing a recorded video (Kaggle "Shoplifting Video Dataset", CC BY 4.0, in datasets/)
-engine\.venv\Scripts\python engine\tools\make_demo.py
-engine\.venv\Scripts\python engine\jewelguard.py --home engine\_dev_counter      # http://127.0.0.1:8101/video
+engine\.venv\Scripts\python engine\tools\make_demo.py --cameras 8
+engine\.venv\Scripts\python engine\jewelguard.py --home engine\_dev_site         # http://127.0.0.1:8101/video?cam=<camera id>
 
 # the app with test data kept out of the real data folder
 $env:JG_DATA = "$env:TEMP\jgdata"; npx electron .     # once, to create the database; then close it
-node scripts\seed-demo.cjs $env:JG_DATA <overhead video> [face video]
-node scripts\seed-samples.cjs $env:JG_DATA <ffmpeg.exe> datasets\kaggle-shoplifting-kipshidze   # SAMPLE notifications
+node scripts\seed-demo.cjs $env:JG_DATA datasets\kaggle-shoplifting-kipshidze
+node scripts\seed-samples.cjs $env:JG_DATA <ffmpeg.exe> datasets\kaggle-shoplifting-kipshidze engine\.venv\Scripts\python.exe   # SAMPLE notifications (with red marks)
 npx electron .
 ```
 
