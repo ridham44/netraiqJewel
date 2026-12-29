@@ -100,6 +100,9 @@ export default function App() {
           <div className="flex items-center gap-2 rounded-xl border border-line bg-subtle/60 p-3 text-xs text-muted">
             <Icon name="wifiOff" size={15} /><span>{t("offlineBadge")}</span>
           </div>
+          <button type="button" onClick={() => window.location.reload()} title="Load this page again (the cameras keep being watched)"
+            className="flex w-full items-center justify-center gap-2 rounded-[10px] border border-line px-3 py-2 text-sm font-medium text-muted transition-colors hover:bg-subtle hover:text-fg">
+            <Icon name="refresh" size={15} />Refresh</button>
           <PrefSwitches />
           {lock.has_pin && <button type="button" onClick={async () => { await send("POST", "/api/lock"); setLock({ ...lock, locked: true }); }}
             className="flex w-full items-center gap-3 rounded-[10px] px-3 py-2 text-sm font-medium text-muted hover:bg-subtle hover:text-fg">

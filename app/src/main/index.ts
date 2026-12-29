@@ -12,6 +12,7 @@ import { MEDIA_TOKEN, startMedia, stopLives } from "./media";
 import { APP_DIR, EVENTS_DIR, LOGS, SLOTS } from "./paths";
 
 const log = fileLog("app", path.join(LOGS, "app.log"));
+process.on("uncaughtException", (e) => log.error(`unexpected: ${e?.stack ?? e}`));    // logged, no error box in front of the shop
 let win: BrowserWindow | null = null, tray: Tray | null = null, quitting = false;
 
 const primary = app.requestSingleInstanceLock();      // a second launch only brings the open window to front
@@ -30,7 +31,9 @@ function createWindow(port: number) {
       sandbox: true, webSecurity: true, spellcheck: false, backgroundThrottling: false },
   });
   Menu.setApplicationMenu(null);
-  win.webContents.on("will-navigate", (e) => e.preventDefault());                      // never leave the app's own page
+  win.webContents.on("will-navigate", (e, url) => {                                    // never leave the app's own page
+    if (url.split("#")[0] !== win?.webContents.getURL().split("#")[0]) e.preventDefault();   // (the Refresh button loads it again)
+  });
   win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   const page = !app.isPackaged ? process.env.JG_PAGE : undefined;           // development: open on this page
   win.loadFile(path.join(APP_DIR, "dist", "renderer", "index.html"), { query: { mp: String(port), mk: MEDIA_TOKEN }, ...(page ? { hash: `/${page}` } : {}) });
@@ -134,11 +137,11 @@ app.whenReady().then(async () => {
   log.info(`NetraIQ JewelGuard ${app.getVersion()} started (pictures on 127.0.0.1:${port})`);
 });
 
-app.on("window-all-closed", () => { if (!getSettings().keep_in_tray) { quitting = true; app.quit(); } });
+app.on("window-all-closed", () => { if (!quitting && !getSettings().keep_in_tray) { quitting = true; app.quit(); } });
 let stopped = false;
 app.on("before-quit", (e) => {
   quitting = true;
   if (stopped) return;
   e.preventDefault();
-  shutdown().finally(() => { stopped = true; app.quit(); });
+  shutdown().catch((err) => log.error(`stopping: ${errText(err)}`)).finally(() => { stopped = true; app.exit(0); });   // everything is stopped: a second quit() could hang
 });
