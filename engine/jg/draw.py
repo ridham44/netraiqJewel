@@ -46,3 +46,19 @@ def person(img, box, role, text, kps=None, kconf=None):
             if kconf[a] > 0.4 and kconf[b] > 0.4:
                 cv2.line(img, tuple(int(v) for v in kps[a]), tuple(int(v) for v in kps[b]), c, 1, cv2.LINE_AA)
     label(img, text, x1, y1, c)
+
+
+PIECE = (200, 200, 0)          # BGR: teal for jewellery (red is only for evidence marks)
+
+
+def jewellery(img, pieces, hands=()):
+    """pieces: dicts with box (fractions), kind, place; hands: 21 points each (fractions)."""
+    h, w = img.shape[:2]
+    for p in hands:
+        for x, y in p:
+            cv2.circle(img, (int(x * w), int(y * h)), 2, (255, 255, 255), -1, cv2.LINE_AA)
+    for p in pieces:
+        x1, y1, x2, y2 = p["box"]
+        cv2.rectangle(img, (int(x1 * w), int(y1 * h)), (int(x2 * w), int(y2 * h)), PIECE, 2)
+        who = f" G{p['holder']}" if p.get("holder") else ""
+        label(img, f"{p['kind']} {p['place']}{who}", x1 * w, y1 * h, PIECE, scale=0.42)

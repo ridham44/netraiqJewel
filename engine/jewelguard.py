@@ -124,6 +124,17 @@ def make_api(site):
                 time.sleep(0.05)
         return Response(gen(), mimetype="multipart/x-mixed-replace; boundary=f")
 
+    @app.route("/api/clip", methods=["POST"])
+    def clip():
+        """Save the last seconds of a counter now: {counter, by}. The event file appears when the clips are written."""
+        b = request.get_json(silent=True) or {}
+        k = str(b.get("counter", ""))
+        if k not in site.counter_names:
+            abort(404)
+        by = str(b.get("by") or "").strip()[:60]
+        eid, wait = site.evidence.save(k, detail=f"Saved by {by}." if by else None)
+        return jsonify(id=eid, ready_in_s=wait)
+
     @app.route("/health")
     def health():
         return jsonify(ok=True)

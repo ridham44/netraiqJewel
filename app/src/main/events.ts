@@ -1,11 +1,12 @@
 // Notifications: alarms, warnings, clips saved by hand, and system notices, in the `events` table.
 //
 // Where they come from
-//   * the counter engines (M2+): each writes slots/<counter>/events/<id>.json plus its pictures and clips next to it:
-//       { id, level: alarm|warning|manual, rule, ts, at, title, detail, timeline: [{ts, text}], tray_id, piece_id,
+//   * the site engine: writes slots/_site/events/<id>.json plus its pictures and clips next to it:
+//       { id, counter, level: alarm|warning|manual, rule, ts, at, title, detail, timeline: [{ts, text}], tray_id, piece_id,
 //         person_track, face_photo: "<file>.jpg", frame_photo: "<file>.jpg", marks: [{kind: hands|person|piece, box}],
 //         clips: [{ role: overhead|face, file: "<file>.mp4", start_ts, seconds }] }
-//     importEngineEvents() copies the files to events/<YYYYMMDD>/ and adds the rows (once; the engine's copy is removed).
+//     importEngineEvents() moves the files to events/<YYYYMMDD>/ and adds the rows (once).
+//     Tray records (slots/_site/trays/*.json) go to the `trays` table the same way: importTrays().
 //   * the app itself: system notices (a camera stopped sending pictures, a counter's AI stopped and was restarted).
 //
 // The system never accuses anybody: every alarm / warning is evidence for the manager, who marks it real or false
@@ -26,8 +27,12 @@ export const CATEGORIES: { key: string; level: Level; title: string; hint: strin
     hint: "A tray went back with fewer pieces than it went out with." },
   { key: "left_with_customer", level: "alarm", title: "Piece left with a customer",
     hint: "A piece ended with a customer and no bill was made for it." },
+  { key: "tray_swap", level: "alarm", title: "Shop piece swapped",
+    hint: "A tray came back with as many pieces but fewer shop tags: an untagged piece was left in place of a shop piece." },
   { key: "concealment", level: "warning", title: "Hiding gesture",
     hint: "A customer's hand holding a piece went to a pocket, bag, sleeve, mouth or under the counter. Check the clip." },
+  { key: "tag_removed", level: "warning", title: "Shop tag removed",
+    hint: "A shop piece's tag disappeared while a customer held or wore it. Check the clip." },
   { key: "manual", level: "manual", title: "Clip saved by staff",
     hint: "Someone pressed \"Save clip\" for this counter." },
   { key: "camera_offline", level: "system", title: "Camera offline",
@@ -69,14 +74,20 @@ export function importEngineEvents() {
   if (!fs.existsSync(SLOTS)) return;
   const known = db.prepare("select 1 from events where id = ?");
   const counterOk = db.prepare("select 1 from counters where id = ?");
-  for (const counter of fs.readdirSync(SLOTS)) {
-    const dir = path.join(SLOTS, counter, "events");
-    if (!fs.existsSync(dir) || !counterOk.get(counter)) continue;
+  {
+    const dir = path.join(SLOTS, "_site", "events");
+    if (!fs.existsSync(dir)) return;
     for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json"))) {
       const file = path.join(dir, f);
       try {
         const e = JSON.parse(fs.readFileSync(file, "utf-8"));
         if (!e.done) continue;                                    // the engine sets done once every clip is written
+        const counter = String(e.counter ?? "");
+        if (!counterOk.get(counter)) {                              // the counter was deleted meanwhile: nowhere to show it
+          for (const n of [f, e.face_photo, e.frame_photo, ...(Array.isArray(e.clips) ? e.clips.map((c: any) => c?.file) : [])])
+            if (typeof n === "string" && SAFE.test(n)) fs.rmSync(path.join(dir, n), { force: true });
+          continue;
+        }
         const id = `${counter}__${e.id}`;
         if (!SAFE.test(String(e.id)) || known.get(id)) { fs.rmSync(file, { force: true }); continue; }
         const day = String(e.at ?? localAt()).slice(0, 10).replace(/-/g, "");
@@ -109,6 +120,42 @@ export function importEngineEvents() {
       } catch (err) { log.warn(`event ${file}: ${errText(err)}`); }
     }
   }
+}
+
+/** Tray records: out, counted again, back. Each change is one file; a later one updates the same row. */
+export function importTrays() {
+  const dir = path.join(SLOTS, "_site", "trays");
+  if (!fs.existsSync(dir)) return;
+  const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+  for (const f of fs.readdirSync(dir).filter((x) => x.endsWith(".json")).sort((a, b) => fs.statSync(path.join(dir, a)).mtimeMs - fs.statSync(path.join(dir, b)).mtimeMs)) {
+    const file = path.join(dir, f);
+    try {
+      const r = JSON.parse(fs.readFileSync(file, "utf-8"));
+      const ok = SAFE.test(String(r.id)) && num(r.out_at) !== null && ["open", "returned", "short", "unsure"].includes(r.status)
+        && db.prepare("select 1 from counters where id = ?").get(String(r.counter));
+      const take = (name: unknown): string | null => {
+        if (typeof name !== "string" || !SAFE.test(name) || !fs.existsSync(path.join(dir, name))) return null;
+        if (!ok) { fs.rmSync(path.join(dir, name), { force: true }); return null; }
+        fs.mkdirSync(path.join(EVENTS_DIR, "trays"), { recursive: true });
+        fs.renameSync(path.join(dir, name), path.join(EVENTS_DIR, "trays", name));
+        return `trays/${name}`;
+      };
+      const out = take(r.out_photo), back = take(r.back_photo);
+      if (ok) db.prepare(`insert into trays (id, counter_id, out_at, back_at, count_out, count_back, status, out_photo, back_photo) values (?, ?, ?, ?, ?, ?, ?, ?, ?)
+          on conflict(id) do update set back_at = excluded.back_at, count_out = excluded.count_out, count_back = excluded.count_back, status = excluded.status,
+          out_photo = coalesce(excluded.out_photo, out_photo), back_photo = coalesce(excluded.back_photo, back_photo)`)
+        .run(r.id, r.counter, r.out_at, num(r.back_at), num(r.count_out), num(r.count_back) ?? num(r.count_now), r.status, out, back);
+      fs.rmSync(file, { force: true });
+    } catch (err) { log.warn(`tray ${file}: ${errText(err)}`); fs.renameSync(file, `${file}.bad`); }
+  }
+}
+/** The engine starts anew: trays it had open cannot be followed any more. */
+export function closeOpenTrays() {
+  importTrays();
+  db.prepare("update trays set status = 'unsure', back_at = coalesce(back_at, ?) where status = 'open'").run(Date.now() / 1000);
+}
+export function recentTrays(counterId: string, limit = 6) {
+  return db.prepare("select id, out_at, back_at, count_out, count_back, status, out_photo, back_photo from trays where counter_id = ? order by out_at desc limit ?").all(counterId, limit);
 }
 
 // ------------------------------------------------------------------ the page

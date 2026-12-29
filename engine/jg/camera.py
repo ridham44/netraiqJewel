@@ -36,6 +36,7 @@ class Camera(threading.Thread):
         self.fps = 0.0
         self.ended = False                  # a file (not looping) played to the end
         self.hw = False
+        self.tap = None                     # clip buffer: called with every picture and its time (recorder.py)
         self._n, self._t = 0, time.time()
 
     @property
@@ -53,6 +54,8 @@ class Camera(threading.Thread):
                     if rot is not None:
                         f = cv2.rotate(f, rot)
                     self.frame, self.ts, self.seq, self.error = f, time.time(), self.seq + 1, None
+                    if self.tap is not None:
+                        self.tap(f, self.ts)
                     self._n += 1
                     now = time.time()
                     if now - self._t >= 2:

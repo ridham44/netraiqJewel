@@ -19,7 +19,7 @@ site:
 #       image: [[x, y], [x, y], [x, y], [x, y]]
 #       world: [[X, Y], [X, Y], [X, Y], [X, Y]]
 cameras: {}
-counters: {}                     # <counter id>: {name: Counter 1}
+counters: {}                     # <counter id>: {name: Counter 1, overhead: <camera id>, face: <camera id>}
 
 models:
   dir: ""                        # empty = engine/models
@@ -27,6 +27,26 @@ models:
   accel: auto                    # video decoding on the graphics card (auto) or the processor (cpu)
   imgsz: 640
   person_conf: 0.3
+  # jewellery detectors (engine/jg/detectors): a trained model replaces these by changing the lines below
+  pieces: {type: yolo, path: zeroshot/yolov8s-worldv2-jewel_openvino_model, imgsz: 640, conf: 0.15}   # live: in hands, on the counter
+  counter: {type: owlv2, path: zeroshot/owlv2-jewel, conf: 0.25, cpu_threads: 4}                      # counts a still tray (seconds)
+
+jewellery:                       # on overhead cameras only
+  on: true
+  device: auto                   # auto = the first analysis device (Intel graphics when there is one)
+  fps: 3                         # looks per second per overhead camera...
+  share: 0.35                    # ...but never more than this share of the time (the person model needs the chip too)
+  max_regions: 4                 # tray area + hands
+  confirm: 3                     # a piece is shown after this many sightings
+  forget_s: 3
+  settle_s: 1.5                  # the tray area must be still, with no hands over it, this long before it is counted
+  count_votes: 3
+  min_tray_pieces: 2
+
+clips:                           # around an event, from the counter's overhead and face camera
+  before_s: 20
+  after_s: 10
+  copy_stream: true              # RTSP: buffer the camera's own video (a second connection); false = analysed pictures
 
 analysis:
   devices: auto                  # where the person model runs: auto = Intel graphics + processor; or e.g. "xpu:0", "cpu", "xpu:0,cpu"

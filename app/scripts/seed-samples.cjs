@@ -60,6 +60,15 @@ ev({ id: "sample-conceal", level: "warning", rule: "concealment", minsAgo: 95, t
   timeline: [[-12, "Customer #2 holding an earring"], [-3, "Hand moved to the jacket pocket"], [0, "Earring not visible any more"]],
   frame: still("shoplifting/shoplifting-37.mp4", "sample-conceal_frame.jpg", 5),
   clips: { overhead: clip("shoplifting/shoplifting-37.mp4", "sample-conceal_overhead.mp4") } });
+ev({ id: "sample-swap", level: "alarm", rule: "tray_swap", minsAgo: 18, track: 3,
+  title: "Tray 2: 1 shop piece replaced", detail: "The tray came back with 6 pieces, but only 5 carry a shop tag (it went out with 6). An untagged ring may have been put back in place of a shop ring.",
+  timeline: [[-240, "Tray 2 out: 6 pieces (6 with a shop tag)"], [-150, "Customer #3 took off an untagged ring (own jewellery)"], [-90, "Customer #3 tried a shop ring"], [0, "Tray 2 back: 6 pieces (5 with a shop tag)"]],
+  frame: still("shoplifting/shoplifting-48.mp4", "sample-swap_frame.jpg", 5),
+  clips: { overhead: clip("shoplifting/shoplifting-48.mp4", "sample-swap_overhead.mp4") } });
+ev({ id: "sample-tag", level: "warning", rule: "tag_removed", minsAgo: 64, track: 5,
+  title: "Shop tag gone from a ring in a customer's hand", detail: "Ring R-118 had a shop tag; customer #5 holds it and the tag is not seen any more. Check the clip.",
+  timeline: [[-20, "Customer #5 holding shop ring R-118 (tag seen)"], [-4, "Tag no longer seen"], [0, "Warning raised"]],
+  clips: { overhead: clip("shoplifting/shoplifting-70.mp4", "sample-tag_overhead.mp4") } });
 ev({ id: "sample-manual", level: "manual", rule: "manual", minsAgo: 140, status: "seen",
   title: "Clip saved by staff", detail: "Saved from the Live page.", clips: { overhead: clip("normal/normal-31.mp4", "sample-manual_overhead.mp4") } });
 ev({ id: "sample-cam-off", level: "system", rule: "camera_offline", minsAgo: 300, status: "seen", resolved: at(now - 288 * 60_000),

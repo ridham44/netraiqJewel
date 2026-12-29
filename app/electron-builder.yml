@@ -18,8 +18,8 @@ extraResources:
     to: icon.png
   - from: ../engine
     to: engine
-    filter: ["*.py", "*.yaml", "jg/*.py", "models/yolo11n-pose.pt", "models/yolo11n-pose_openvino_model/**", "models/face/**",
-             "models/reid/**"]
+    filter: ["*.py", "*.yaml", "jg/**/*.py", "models/yolo11n-pose.pt", "models/yolo11n-pose_openvino_model/**", "models/face/**",
+             "models/reid/**", "models/hands/**", "models/zeroshot/**"]
   - from: ../LICENSES-MODELS.md
     to: LICENSES-MODELS.md
   - from: python

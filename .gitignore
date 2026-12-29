@@ -31,3 +31,12 @@ kernel.errors.txt
 # development site folder and benchmark exports
 engine/_dev_site/
 engine/models/
+
+# training tools: downloaded weights, comparison pictures
+training/weights/
+training/out/
+
+# reels and their sources (large media, kept out of git)
+video/
+training/*.part
+training/.*.part

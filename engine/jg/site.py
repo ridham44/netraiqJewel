@@ -28,14 +28,16 @@ log = logging.getLogger("site")
 
 
 class Worker(threading.Thread):
-    def __init__(self, site, detector):
+    def __init__(self, site, detector, late=0.0):
         super().__init__(daemon=True, name=f"ai-{detector.device}")
         self.site, self.det = site, detector
+        self.late = late                   # take only pictures this much overdue (the processor helps when the graphics chip cannot keep up)
         self.n, self.busy_s = 0, 0.0
 
     def run(self):
         while True:
-            job = self.site.next_job()
+            j = self.site.jewellery            # a tray is being counted on the processor: leave it the cores
+            job = self.site.next_job(1.0 if self.late and j is not None and j.is_counting else self.late)
             if job is None:
                 time.sleep(0.005)
                 continue
@@ -83,9 +85,13 @@ class Site:
         if not self.cams:
             raise SystemExit("site.yaml: no cameras")
         devs = devices(a.get("devices", "auto"))
+        gpu = any(d.startswith("xpu") for d in devs)
         self.workers = [Worker(self, PoseDetector(self.models_dir, m.get("pose", "yolo11n-pose.pt"), d, m.get("imgsz", 640),
-                                                  m.get("person_conf", 0.3))) for d in devs]
+                                                  m.get("person_conf", 0.3)), 0.12 if gpu and d == "cpu" else 0.0) for d in devs]
         self._last_view: dict[str, float] = {}
+        from .evidencewriter import Evidence
+        self.evidence = Evidence(self, cfg.get("counters") or {}, cfg.get("clips") or {})
+        self.jewellery = self._jewellery(m, cfg.get("jewellery") or {}, devs)
 
     # ------------------------------------------------------------------ optional parts
     def _appearance(self):
@@ -106,6 +112,20 @@ class Site:
     def _appearance_done(self, key, feat):
         with self.flock:
             self.fusion.appearance(key[0], key[1], feat)
+
+    def _jewellery(self, m, j, devs):
+        if not j.get("on", True) or not any(cs.role == "overhead" for cs in self.cams.values()):
+            log.info("[off] jewellery detection%s", "" if j.get("on", True) is False else ": no overhead camera")
+            return None
+        try:
+            from .pieces import PieceEngine
+            dev = str(j.get("device", "auto"))
+            pe = PieceEngine(self, m, j, devs[0] if dev == "auto" else dev)
+            pe.on_tray = self.evidence.tray
+            return pe
+        except Exception as e:  # noqa: BLE001
+            log.warning("[--]  jewellery detection NOT available: %s", str(e).splitlines()[0][:200])
+            return None
 
     def _faces(self, r):
         staff_dir = os.environ.get("STAFF_DIR")
@@ -132,14 +152,14 @@ class Site:
             cs.face_result(tid, res, self.fusion, self.flock)
 
     # ------------------------------------------------------------------ scheduler
-    def next_job(self):
+    def next_job(self, late=0.0):
         """The camera whose next picture is due first (and is new, and not being analysed)."""
         now = time.time()
         with self.slock:
             best = None
             for cs in self.cams.values():
                 f, seq = cs.cam.frame, cs.cam.seq
-                if cs.busy or f is None or seq == cs.done_seq or now < cs.next_due:
+                if cs.busy or f is None or seq == cs.done_seq or now < cs.next_due + late:
                     continue
                 if best is None or cs.next_due < best.next_due:
                     best = cs
@@ -158,15 +178,29 @@ class Site:
             cs.busy, cs.done_seq, cs.last_infer = False, seq, started
             # (weighted fair share: lateness is measured against the slowest camera, not the clock, so in overload the
             # cameras keep their 8 : 4 : 3 proportion; when the PC has spare time all simply run at their targets)
-            floor = min(c.next_due for c in self.cams.values() if not c.idle) if any(not c.idle for c in self.cams.values()) else started
-            cs.next_due = max(cs.next_due + 1.0 / cs.target_fps, floor)
+            active = [c for c in self.cams.values() if not c.idle] or [cs]
+            cs.next_due = max(cs.next_due + 1.0 / cs.target_fps, min(c.next_due for c in active))
+            behind = time.time() - 0.5 - min(c.next_due for c in active)
+            if behind > 0:                        # never save up more than half a second of lateness: all move on together,
+                for c in active:                  # else cameras would run above their target for ever to "catch up"
+                    c.next_due += behind
         self._view(cs, cs.cam.frame, time.time())
 
     def _view(self, cs, frame, now):
         if frame is None or now - cs.wanted > 10 or now - self._last_view.get(cs.id, 0) < self.view_every:
             return                                     # nobody is watching this camera: no drawing, no JPEG
         self._last_view[cs.id] = now
-        cs.render(cs.cam.fit(frame), self.fusion, self.flock, self.counter_names)
+        self._draw(cs, frame)
+
+    def _draw(self, cs, frame):
+        j, trays = self.jewellery, []
+        if j is not None and cs.id in j.views:
+            for c in cs.own_zones:
+                for t in j.trays(c):
+                    if t["tray"]:
+                        trays.append(f"Tray: about {t['tray']['count_now']} pieces (out with {t['tray']['count_out']})")
+        cs.render(cs.cam.fit(frame), self.fusion, self.flock, self.counter_names,
+                  j.pieces(cs.id) if j else (), j.hands_now(cs.id) if j else (), trays)
 
     # ------------------------------------------------------------------ run
     def start(self):
@@ -174,6 +208,8 @@ class Site:
             cs.cam.start()
         for w in self.workers:
             w.start()
+        if self.jewellery is not None:
+            self.jewellery.start()
         threading.Thread(target=self._housekeeping, daemon=True, name="housekeeping").start()
         log.info("STARTUP site running: %d cameras (%s), workers: %s (%.0fs after launch)", len(self.cams),
                  ", ".join(f"{c.name}={c.role}" for c in self.cams.values()), ", ".join(w.det.where for w in self.workers), time.time() - self.t0)
@@ -201,6 +237,10 @@ class Site:
             done = sum(c.ai_fps for c in self.cams.values())
             log.info("PERF  workers: %s | demand %.0f/s done %.1f/s | people %d | memory %.0f MB, processor %.0f%% | %s",
                      ws, demand, done, len(self.fusion.people), proc.memory_info().rss / 2 ** 20, proc.cpu_percent(None), cams)
+            buf = self.evidence.info()
+            j = self.jewellery.perf() if self.jewellery else (0, 0, 0)
+            log.info("PERF  jewellery: %.1f looks/s, %.0f ms each | tray count %.0f ms | clip buffers %.0f MB (%s)", j[0] / el, j[1], j[2],
+                     sum(b["mb"] for b in buf.values()), ", ".join(f"{n}: {b['from']}" for n, b in buf.items()) or "none")
 
     def state(self):
         import psutil
@@ -213,8 +253,10 @@ class Site:
                          "error": cs.cam.error, "ended": cs.cam.ended, "size": None if f is None else [w, h],
                          "camera_fps": round(cs.cam.fps, 1), "ai_fps": round(cs.ai_fps, 1), "target_fps": cs.target_fps, "idle": cs.idle,
                          "floor": cs.floor is not None, "zones": {k: v for k, v in cs.own_zones.items()},
-                         "people": cs.people(self.fusion, self.flock, w, h)}
-        people, counters = [], {k: {"name": n, "staff_now": 0, "customers_now": 0, "people": []} for k, n in self.counter_names.items()}
+                         "people": cs.people(self.fusion, self.flock, w, h),
+                         "pieces": self.jewellery.pieces(cid) if self.jewellery else []}
+        people, counters = [], {k: {"name": n, "staff_now": 0, "customers_now": 0, "people": [],
+                                 "trays": self.jewellery.trays(k) if self.jewellery else []} for k, n in self.counter_names.items()}
         with self.flock:
             for gp in self.fusion.people.values():
                 if now - gp.last > 2.0:
@@ -231,7 +273,8 @@ class Site:
         return {"site": self.cfg.get("site", {}), "uptime_s": round(now - self.t0),
                 "memory_mb": round(psutil.Process().memory_info().rss / 2 ** 20),
                 "staff_faces": None if self.faces is None else {"enrolled": len({s[0] for s in self.faces.db.staff}), "recogniser": self.faces.faces.kind},
-                "appearance": self.appearance is not None,
+                "appearance": self.appearance is not None, "jewellery": self.jewellery.info() if self.jewellery else None,
+                "clip_buffers": self.evidence.info(),
                 "workers": [{"device": w.det.device, "where": w.det.where, "ms": round(w.det.ms)} for w in self.workers],
                 "capacity": {"demand_fps": round(demand, 1), "done_fps": round(sum(c.ai_fps for c in self.cams.values()), 1)},
                 "cameras": cams, "people": sorted(people, key=lambda p: p["gid"]), "counters": counters}
@@ -242,5 +285,5 @@ class Site:
         cs.wanted = now
         if cs.view_jpg is None and cs.cam.frame is not None:
             self._last_view[cs.id] = now
-            cs.render(cs.cam.fit(cs.cam.frame), self.fusion, self.flock, self.counter_names)
+            self._draw(cs, cs.cam.frame)
         return cs

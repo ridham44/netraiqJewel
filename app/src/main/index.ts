@@ -1,7 +1,7 @@
 // NetraIQ JewelGuard (adapted from NetraIQ WorkPass desktop/src/main/index.ts): one double-click starts the backend (this
 // process), the counter engines (Python, one per counter)
 // and the window. Closing the window stops everything (or keeps running in the tray, if set in Setup).
-import { BrowserWindow, Menu, Tray, app, ipcMain, nativeImage, session, shell } from "electron";
+import { BrowserWindow, Menu, Tray, app, ipcMain, nativeImage, powerSaveBlocker, session, shell } from "electron";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { handle, lockAtStart, writeStaffIndex } from "./api";
@@ -24,7 +24,7 @@ const icon = () => nativeImage.createFromPath(path.join(app.isPackaged ? process
 
 function createWindow(port: number) {
   win = new BrowserWindow({
-    width: 1400, height: 900, minWidth: 1000, minHeight: 650, title: "NetraIQ JewelGuard", icon: icon(), show: false,
+    width: 1400, height: 900, minWidth: 1000, minHeight: 650, title: "NetraIQ Jewel", icon: icon(), show: false,
     autoHideMenuBar: true, backgroundColor: "#f6f4fa",
     webPreferences: { preload: path.join(__dirname, "..", "preload", "index.js"), contextIsolation: true, nodeIntegration: false,
       sandbox: true, webSecurity: true, spellcheck: false, backgroundThrottling: false },
@@ -51,8 +51,10 @@ function createWindow(port: number) {
 /** Development only: renders each page in a hidden offscreen window (paints even when covered) and saves a PNG. */
 async function selfTest(dir: string, port: number) {
   fs.mkdirSync(dir, { recursive: true });
-  const w = new BrowserWindow({ width: 1500, height: 1000, show: false, webPreferences: { offscreen: true,
+  const W = Number(process.env.JG_SELFTEST_W ?? 1500), H = Number(process.env.JG_SELFTEST_H ?? 1000), zoom = Number(process.env.JG_SELFTEST_ZOOM ?? 1);
+  const w = new BrowserWindow({ width: W, height: H, show: false, enableLargerThanScreen: true, useContentSize: true, webPreferences: { offscreen: true, zoomFactor: zoom,
     preload: path.join(__dirname, "..", "preload", "index.js"), contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  w.setContentSize(W, H);
   await w.loadFile(path.join(APP_DIR, "dist", "renderer", "index.html"), { query: { mp: String(port), mk: MEDIA_TOKEN } });
   const wait = Number(process.env.JG_SELFTEST_WAIT ?? 6000);
   for (const p of (process.env.JG_SELFTEST_PAGES ?? "live,counters,staff,setup").split(",")) {
@@ -66,9 +68,9 @@ async function selfTest(dir: string, port: number) {
 
 function setupTray() {
   tray = new Tray(icon().resize({ width: 16, height: 16 }));
-  tray.setToolTip("NetraIQ JewelGuard: cameras are being analysed");
+  tray.setToolTip("NetraIQ Jewel: cameras are being analysed");
   tray.setContextMenu(Menu.buildFromTemplate([
-    { label: "Open NetraIQ JewelGuard", click: () => { win?.show(); win?.focus(); } },
+    { label: "Open NetraIQ Jewel", click: () => { win?.show(); win?.focus(); } },
     { type: "separator" },
     { label: "Quit (stop the camera AI)", click: () => { quitting = true; app.quit(); } },
   ]));
@@ -88,6 +90,10 @@ function housekeeping() {
       db.prepare("delete from clips where id = ?").run(c.id);
     }
     if (old.length) log.info(`housekeeping: ${old.length} old clips deleted`);
+    for (const t of db.prepare("select id, out_photo, back_photo from trays where out_at < ?").all(cut) as any[]) {
+      for (const p of [t.out_photo, t.back_photo]) if (p) fs.rmSync(path.join(EVENTS_DIR, "trays", path.basename(p)), { force: true });
+      db.prepare("delete from trays where id = ?").run(t.id);
+    }
     const logCut = Date.now() - 14 * 86_400_000;
     for (const id of fs.readdirSync(SLOTS)) {
       const dir = path.join(SLOTS, id, "logs");
@@ -120,6 +126,7 @@ app.whenReady().then(async () => {
   ipcMain.handle("open-folder", (_e, which: string) => { if (which === "logs") void shell.openPath(LOGS); });
   const port = await startMedia();
   engines.start();
+  powerSaveBlocker.start("prevent-app-suspension");       // a PC that goes to sleep watches nothing (the screen may still switch off)
   createWindow(port);
   setupTray();
   housekeeping();

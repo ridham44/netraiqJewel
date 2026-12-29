@@ -7,10 +7,10 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { type Cam, type Hub, cams, decrypt, encrypt, hubChannelSource, hubs } from "./cameras";
 import { type Counter, type Pt, type Role, type Zones, DEFAULT_FPS, ZONE_NAMES, aiCameras, camAi, counterById, counterCams, counters, zonesOn } from "./counters";
-import { categoryCounts, listNotifications, unreadSummary } from "./events";
+import { categoryCounts, listNotifications, unreadSummary, recentTrays } from "./events";
 import { DEFAULTS, closeDb, db, getSettings, openDb, setSetting } from "./db";
 import { DigestClient } from "./digest";
-import { engines, grabFrame, grabPicture } from "./engine";
+import { engines, grabFrame, grabPicture, enginePost } from "./engine";
 import { DATA, DB_FILE, PHOTOS, STAFF_DIR } from "./paths";
 import { health } from "./health";
 
@@ -157,9 +157,11 @@ function counterView(k: Counter, d: any) {
     views: k.views.map((v) => ({ id: v.id, name: v.name })),
     cameras: counterCams(k).map(({ cam, role }) => ({ id: cam.id, name: cam.name, role, zones: zonesOn(k, cam.id, role),
       live: live(cam.id) && { ok: live(cam.id).ok, error: live(cam.id).error, camera_fps: live(cam.id).camera_fps, ai_fps: live(cam.id).ai_fps,
-        target_fps: live(cam.id).target_fps, idle: live(cam.id).idle, people: live(cam.id).people } })),
+        target_fps: live(cam.id).target_fps, idle: live(cam.id).idle, people: live(cam.id).people, pieces: live(cam.id).pieces ?? [] } })),
+    trays: recentTrays(k.id),
     live: d && d.counters?.[k.id] ? { uptime_s: d.uptime_s, memory_mb: d.memory_mb, staff_faces: d.staff_faces,
-      staff_now: d.counters[k.id].staff_now, customers_now: d.counters[k.id].customers_now } : null,
+      staff_now: d.counters[k.id].staff_now, customers_now: d.counters[k.id].customers_now,
+      trays: d.counters[k.id].trays ?? [], jewellery: d.jewellery ?? null } : null,
   };
 }
 route("GET /api/counters", async () => {
@@ -169,6 +171,15 @@ route("GET /api/counters", async () => {
 route("GET /api/counters/:id", async ({ params }) => {
   const k = counterById(params.id) ?? fail("Counter not found", 404);
   return counterView(k, k.enabled ? await engines.state() : null);
+});
+
+/** "Save clip": the last seconds (Setup: seconds before / after) of the counter's overhead and face camera. */
+route("POST /api/counters/:id/clip", async ({ params }) => {
+  const k = counterById(params.id) ?? fail("Counter not found", 404);
+  const port = engines.port;
+  if (!k.enabled || !port) fail("The camera AI is not running, so there is no recording to save.", 409);
+  try { return { ok: true, ...(await enginePost(port as number, "/api/clip", { counter: k.id })) }; }
+  catch (e) { return fail(`The clip could not be saved (${(e as Error).message}). Is the camera AI still starting?`, 503); }
 });
 
 function counterCamsBody(b: any, selfId: string | null) {

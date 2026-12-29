@@ -13,7 +13,7 @@ import * as path from "node:path";
 import { type Cam, cams } from "./cameras";
 import { SITE_ID, aiCameras, counters, siteHash, writeSite } from "./counters";
 import { DigestClient } from "./digest";
-import { importEngineEvents, resolveNotice, systemNotice } from "./events";
+import { closeOpenTrays, importEngineEvents, importTrays, resolveNotice, systemNotice } from "./events";
 import { errText, fileLog, sleep } from "./log";
 import { ENGINE, LOGS, MODELS, SLOTS, STAFF_DIR, pythonPath } from "./paths";
 
@@ -47,6 +47,25 @@ export function engineGet(port: number, p: string, timeout = 5000): Promise<Buff
   });
 }
 
+/** POST JSON to a running engine. */
+export function enginePost(port: number, p: string, body: unknown, timeout = 5000): Promise<any> {
+  return new Promise((resolve, reject) => {
+    const data = Buffer.from(JSON.stringify(body));
+    const req = http.request({ host: "127.0.0.1", port, path: p, method: "POST", timeout,
+      headers: { "X-Engine-Token": ENGINE_TOKEN, "Content-Type": "application/json", "Content-Length": data.length } }, (res) => {
+      const ch: Buffer[] = [];
+      res.on("data", (c) => ch.push(c));
+      res.on("end", () => {
+        if (res.statusCode !== 200) { reject(new Error(`HTTP ${res.statusCode}`)); return; }
+        try { resolve(JSON.parse(Buffer.concat(ch).toString("utf-8"))); } catch (e) { reject(e as Error); }
+      });
+    });
+    req.on("timeout", () => req.destroy(new Error("timed out")));
+    req.on("error", reject);
+    req.end(data);
+  });
+}
+
 class EngineManager {
   proc: Proc | null = null;
   crash = { n: 0, next: 0 };
@@ -60,7 +79,7 @@ class EngineManager {
     void this.loop(5_000, () => this.watchdog());
     void this.loop(5_000, () => this.snapshots());
     void this.loop(5_000, () => this.cameraWatch());
-    void this.loop(3_000, () => importEngineEvents());
+    void this.loop(3_000, () => { importEngineEvents(); importTrays(); });
     this.apply();
   }
   private async loop(ms: number, fn: () => Promise<void> | void) {
@@ -91,6 +110,7 @@ class EngineManager {
 
   private async startSite(hash: string) {
     const dir = writeSite(), port = await freePort();
+    closeOpenTrays();
     const out = fs.openSync(path.join(dir, "run.log"), "a");
     const p = spawn(pythonPath(), [path.join(ENGINE, "jewelguard.py")], {
       cwd: dir, stdio: ["ignore", out, out], windowsHide: true,

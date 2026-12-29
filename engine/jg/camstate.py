@@ -170,7 +170,7 @@ class CameraState:
                             "seconds": round(now - t.first, 1)})
         return out
 
-    def render(self, frame, fusion, flock, counter_names):
+    def render(self, frame, fusion, flock, counter_names, pieces=(), hands=(), trays=None):
         img = frame.copy()
         D.zones(img, self.own_zones, counter_names)
         now = time.time()
@@ -182,6 +182,9 @@ class CameraState:
                 role = gp.role if gp else "customer"
                 text = f"G{t.gid} {'STAFF' if role == 'staff' else 'CUSTOMER'}" + (f" {gp.face_name}" if gp and gp.face_name else "")
                 D.person(img, t.box, role, text, t.kps, t.kconf)
+        D.jewellery(img, pieces, hands)
+        for i, line in enumerate(trays or []):
+            D.label(img, line, 8, 48 + 22 * i, (120, 90, 0), (255, 255, 255))
         D.label(img, f"{self.name}  {self.ai_fps:.1f}/{self.target_fps:.0f} fps{'  idle' if self.idle else ''}", 8, 24, (40, 40, 40), (255, 255, 255))
         self.view_jpg = cv2.imencode(".jpg", img, [cv2.IMWRITE_JPEG_QUALITY, 75])[1].tobytes()
 

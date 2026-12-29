@@ -11,7 +11,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import YAML from "yaml";
 import { type Cam, cams } from "./cameras";
-import { db } from "./db";
+import { db, getSettings } from "./db";
 import { SLOTS } from "./paths";
 
 export type Pt = [number, number];
@@ -98,8 +98,10 @@ export function siteConfig(): Record<string, any> {
     const floor = camAi(cam).floor;
     cameras[cam.id] = { name: cam.name, role, fps, ...cameraSource(cam, role), zones, ...(floor ? { floor } : {}) };
   }
-  const ks = counters().filter((k) => k.enabled && k.ready);
-  return { site: { name: "Shop" }, cameras, counters: Object.fromEntries(ks.map((k) => [k.id, { name: k.name }])) };
+  const ks = counters().filter((k) => k.enabled && k.ready), s = getSettings();
+  const read = (c: Cam | null) => (c && cameras[c.id] ? c.id : null);                     // clips come from these two cameras
+  return { site: { name: "Shop" }, cameras, clips: { before_s: s.clip_before_s, after_s: s.clip_after_s },
+    counters: Object.fromEntries(ks.map((k) => [k.id, { name: k.name, overhead: read(k.overhead), face: read(k.face) }])) };
 }
 const secrets = () => Object.fromEntries(aiCameras().map(({ cam }) => [cam.id, cam.src.password ?? ""]));
 export const siteHash = () => createHash("sha1").update(JSON.stringify([siteConfig(), secrets()])).digest("hex").slice(0, 12);

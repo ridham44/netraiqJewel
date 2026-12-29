@@ -12,18 +12,24 @@ import { Alert, EmptyState, Skeleton } from "@/components/ui/Feedback";
 import { useToast } from "@/components/ui/Toast";
 import ZoneEditor, { ZONE_COLORS, type ZoneSet } from "@/components/ZoneEditor";
 import { usePrefs } from "@/lib/prefs";
-import { api, media, send } from "@/lib/data";
+import { api, media, send, usePath } from "@/lib/data";
 import type { UiKey } from "@/lib/i18n";
 import type { CamInfo } from "@/pages/Cameras";
 
 export type Role = "overhead" | "face" | "wide";
 export type PersonLive = { track: number; gid: number; role: "staff" | "customer"; reason: string; name: string | null; counter: string | null;
   zone: string | null; box: number[]; seconds: number };
-export type CamLive = { ok: boolean; error: string | null; camera_fps: number; ai_fps: number; target_fps: number; idle: boolean; people: PersonLive[] };
+export type CamLive = { ok: boolean; error: string | null; camera_fps: number; ai_fps: number; target_fps: number; idle: boolean; people: PersonLive[]; pieces?: PieceLive[] };
+export type PieceLive = { id: number; kind: string; conf: number; box: number[]; place: string; holder: number | null; holder_role: string | null; seconds: number };
+export type TrayNow = { state: "moving" | "counting" | "tray" | "empty"; tray: null | { id: string; out_at: number; count_out: number; count_now: number } };
+export type TrayRow = { id: string; out_at: number; back_at: number | null; count_out: number | null; count_back: number | null; status: "open" | "returned" | "short" | "unsure";
+  out_photo: string | null; back_photo: string | null };
 export type CounterInfo = { id: string; name: string; enabled: boolean; ready: boolean; running: boolean;
   overhead: { id: string; name: string } | null; face: { id: string; name: string } | null; views: { id: string; name: string }[];
   cameras: { id: string; name: string; role: Role; zones: ZoneSet; live: CamLive | null }[];
-  live: null | { uptime_s: number; memory_mb: number; staff_now: number; customers_now: number; staff_faces: { enrolled: number; recogniser: string } | null } };
+  trays: TrayRow[];
+  live: null | { uptime_s: number; memory_mb: number; staff_now: number; customers_now: number; trays: TrayNow[];
+    jewellery: null | { detector: string; counter: string | null; counter_error: string | null }; staff_faces: { enrolled: number; recogniser: string } | null } };
 const ZONE_KEYS: Record<Role, string[]> = { overhead: ["staff", "customer", "tray_area", "billing", "case"], face: ["staff", "customer"], wide: ["staff", "customer", "billing"] };
 export const ROLE_LABEL: Record<Role, string> = { overhead: "Overhead", face: "Face camera", wide: "Corner / middle" };
 
@@ -49,6 +55,12 @@ export default function CountersPage() {
   const [dlg, setDlg] = useState<null | { id?: string; name: string; overhead: string; face: string; views: string[] }>(null);
   const [busy, setBusy] = useState("");
   const [zoneFor, setZoneFor] = useState<string | null>(null);
+  const path = usePath();
+  const [zoneCam, setZoneCam] = useState<string | undefined>(undefined);
+  useEffect(() => {                                                           // #/counters/<id>[/<camera>] opens its zones
+    const m = /^\/counters\/([\w.-]+)(?:\/([\w.-]+))?$/.exec(path);
+    if (m) { setZoneFor(m[1]); setZoneCam(m[2]); }
+  }, [path]);
 
   const load = useCallback(async () => {
     const [a, b] = await Promise.all([api<{ counters: CounterInfo[] }>("/api/counters"), api<{ cameras: CamInfo[] }>("/api/cameras")]);
@@ -114,7 +126,7 @@ export default function CountersPage() {
           })}</ul>}
       </Card>
 
-      {zk && <ZonePanel key={zk.id} k={zk} cams={cams} onSaved={load} />}
+      {zk && <ZonePanel key={zk.id} k={zk} cams={cams} onSaved={load} initialCam={zoneCam} />}
 
       {dlg && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" onClick={() => setDlg(null)}>
@@ -152,10 +164,10 @@ export default function CountersPage() {
   );
 }
 
-function ZonePanel({ k, cams, onSaved }: { k: CounterInfo; cams: CamInfo[]; onSaved: () => void }) {
+function ZonePanel({ k, cams, onSaved, initialCam }: { k: CounterInfo; cams: CamInfo[]; onSaved: () => void; initialCam?: string }) {
   const { t } = usePrefs();
   const toast = useToast();
-  const [camId, setCamId] = useState(k.cameras[0]?.id ?? "");
+  const [camId, setCamId] = useState(initialCam && k.cameras.some((c) => c.id === initialCam) ? initialCam : k.cameras[0]?.id ?? "");
   const cc = k.cameras.find((c) => c.id === camId) ?? k.cameras[0];
   const role: Role = cc?.role ?? "overhead";
   const [zones, setZones] = useState<Record<string, ZoneSet>>(Object.fromEntries(k.cameras.map((c) => [c.id, c.zones])));

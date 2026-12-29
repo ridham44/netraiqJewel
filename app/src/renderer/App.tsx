@@ -49,7 +49,7 @@ function LockScreen({ onOpen }: { onOpen: () => void }) {
     <div className="grid min-h-screen place-items-center p-6">
       <form className="card w-full max-w-sm space-y-4 p-6 text-center" onSubmit={(e) => { e.preventDefault(); go(); }}>
         <img src="./netraiq-mark.png" alt="" className="mx-auto h-12" />
-        <h1 className="text-lg font-bold">NetraIQ JewelGuard</h1>
+        <h1 className="text-lg font-bold">NetraIQ Jewel</h1>
         <p className="text-sm text-muted">{t("lkEnter")}</p>
         <input autoFocus className="field w-full text-center text-2xl tracking-[0.5em]" type="password" inputMode="numeric" maxLength={8}
           value={pin} onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setErr(""); }} aria-label="PIN" />
@@ -81,7 +81,7 @@ export default function App() {
       <aside className="fixed inset-y-0 left-0 z-30 flex w-64 flex-col border-r border-line bg-panel">
         <div className="flex items-center gap-2.5 px-5 py-5">
           <span className="grid h-10 shrink-0 place-items-center rounded-xl bg-white px-1.5 shadow-sm"><img src="./netraiq-mark.png" alt="" className="h-7 w-auto" /></span>
-          <span className="leading-tight"><span className="block text-[15px] font-extrabold tracking-tight">NetraIQ JewelGuard</span>
+          <span className="leading-tight"><span className="block text-[15px] font-extrabold tracking-tight">NetraIQ Jewel</span>
             <span className="block text-[11px] text-muted">{t("brandSub")}</span></span>
         </div>
         <nav className="flex-1 space-y-0.5 px-3" aria-label="Main">

@@ -11,10 +11,12 @@ before commercial use (design section 12).
 | face/face_detection_yunet_2023mar.onnx | face detector | OpenCV Zoo | MIT | Yes |
 | face/face_recognition_sface_2021dec.onnx | staff face recogniser (light fallback) | OpenCV Zoo | Apache-2.0 | Yes |
 | face/auraface_glintr100.onnx | staff face recogniser | fal.ai AuraFace-v1 (only this file of the repository) | Apache-2.0 | Yes |
+| zeroshot/yolov8s-worldv2-jewel_openvino_model (YOLO-World v2 small, words "ring, bracelet, necklace, earring, jewelry tray" built in) | jewellery in hands and on the counter, live | Ultralytics export of Tencent AI Lab YOLO-World | AGPL-3.0 (Ultralytics) / GPL-3.0 (original) | **No**, not without a licence from both; replaced by the trained detector (M5) |
+| zeroshot/owlv2-jewel (OWLv2 base ensemble, same words built in, OpenVINO) | counts a still tray | Google `owlv2-base-patch16-ensemble` | Apache-2.0 | Yes |
+| hands/hand_landmarker.task | 21 points per hand | Google MediaPipe Hand Landmarker | Apache-2.0 | Yes |
 | reid/person_reid_youtu_2021nov.onnx | the same person in another camera (appearance) | OpenCV Zoo (YouTu person ReID) | Apache-2.0 | Yes |
 
-Planned (not shipped yet): MediaPipe Hands (Apache-2.0, M2), a zero-shot jewellery detector (YOLO-World: AGPL-3.0,
-flagged; OWLv2: Apache-2.0, M2), a trained jewellery / tray detector (RT-DETR, Apache-2.0, M5), a concealment model (M4/M5).
+Planned (not shipped yet): a trained jewellery / tray detector (RT-DETR, Apache-2.0, M5), a concealment model (M4/M5).
 
 ## Datasets (training and testing only; never shipped)
 

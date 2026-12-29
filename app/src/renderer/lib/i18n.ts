@@ -3,7 +3,7 @@ const en = {
   // NetraIQ JewelGuard (desktop; WorkPass texts kept for the copied pages)
   offlineBadge: "Works offline: nothing leaves this PC",
   lkWrong: "Wrong PIN",
-  lkEnter: "Enter the PIN to open NetraIQ JewelGuard.",
+  lkEnter: "Enter the PIN to open NetraIQ Jewel.",
   lkOpen: "Open",
   lkLock: "Lock",
   lvGone: "That person is no longer in view. Try again while they are visible.",
@@ -86,7 +86,7 @@ const en = {
   staff: "Staff", staffHint: "Enrolled staff faces",
   logout: "Log out", signingOut: "Signing out…", openMenu: "Open menu", closeMenu: "Close menu",
   theme: "Theme", light: "Light", dark: "Dark", language: "Language",
-  brandSub: "Jewellery counter guard",
+  brandSub: "Visual intelligence",
   // system status card
   system: "Site system", online: "Online", offline: "Offline", checking: "checking…", loading: "Loading…",
   // live analysis

@@ -54,7 +54,8 @@ $ErrorActionPreference = "Stop"
 
 # ---------------------------------------------------------------- models (taken by electron-builder from engine\models)
 foreach ($m in "yolo11n-pose.pt", "yolo11n-pose_openvino_model\yolo11n-pose.xml", "face\face_detection_yunet_2023mar.onnx",
-               "face\auraface_glintr100.onnx", "face\face_recognition_sface_2021dec.onnx", "reid\person_reid_youtu_2021nov.onnx") {
-  if (-not (Test-Path (Join-Path $engine "models\$m"))) { Write-Warning "model missing: $m (run engine\tools\fetch_models.py and export_openvino.py)" }
+               "face\auraface_glintr100.onnx", "face\face_recognition_sface_2021dec.onnx", "reid\person_reid_youtu_2021nov.onnx",
+               "hands\hand_landmarker.task", "zeroshot\yolov8s-worldv2-jewel_openvino_model\yolov8s-worldv2-jewel.xml", "zeroshot\owlv2-jewel\model.xml") {
+  if (-not (Test-Path (Join-Path $engine "models\$m"))) { Write-Warning "model missing: $m (run engine\tools\fetch_models.py, export_openvino.py and training\export_zeroshot.py)" }
 }
 Write-Host "Ready: $py. Now run: npm run dist"

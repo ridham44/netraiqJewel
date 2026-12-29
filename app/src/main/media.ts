@@ -104,7 +104,7 @@ export function startMedia(): Promise<number> {
       return;
     }
     if (p[0] === "staff" && p.length === 2) return file(res, STAFF_DIR, p[1]);
-    if (p[0] === "events" && p.length === 3 && /^\d{8}$/.test(p[1])) return evidence(req, res, path.join(p[1], p[2]));
+    if (p[0] === "events" && p.length === 3 && /^(\d{8}|trays)$/.test(p[1])) return evidence(req, res, path.join(p[1], p[2]));
     res.writeHead(404).end();
   });
   return new Promise((resolve) => srv.listen(0, "127.0.0.1", () => { mediaPort = (srv.address() as { port: number }).port; resolve(mediaPort); }));

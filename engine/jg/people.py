@@ -42,6 +42,7 @@ def enable_openvino_cache(cache_dir: Path, cpu_threads: int = 0):
                 super().__init__(*a, **k)
                 try:
                     self.set_property({"CACHE_DIR": self._jg_cache})
+                    self.set_property("CPU", {"ENABLE_CPU_PINNING": False})     # else every model sits on the same few cores
                     if self._jg_cpu_threads:
                         self.set_property("CPU", {"INFERENCE_NUM_THREADS": self._jg_cpu_threads})
                 except Exception:  # noqa: BLE001
